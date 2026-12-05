@@ -129,3 +129,56 @@ does not replace it.
 | F-UI-01 | Cockpit tokens: compact shell, 6 px radius, mono token, WCAG AA accents | apps/web/src/app/cockpit.css | ui |
 | F-CAT-01 | Feature-coverage report: rows without tests, citations without rows | scripts/feature-coverage.mjs | ci |
 | F-STYLE-01 | Every worker module and web `lib/*` file starts with a purpose docstring | apps/worker/src/**, apps/web/src/lib/** | docs |
+
+## Dashboard UI port
+
+| ID | Behaviour | Source | Layer |
+|---|---|---|---|
+| F-UI-02 | Sidebar collapsed preference persists under `devserver.sidebar.collapsed` and round-trips both states | apps/web/src/lib/sidebar-state.ts | web-lib |
+| F-UI-03 | Sidebar collapsed parser treats anything other than `"1"` as expanded | apps/web/src/lib/sidebar-state.ts | web-lib |
+| F-UI-04 | Sidebar preference storage falls back to expanded when missing or throwing | apps/web/src/lib/sidebar-state.ts | web-lib |
+| F-UI-05 | Collapsible sidebar rail applies on desktop viewports only | apps/web/src/lib/sidebar-state.ts | web-lib |
+| F-UI-06 | Sidebar gutter CSS variable publishes `0px` on mobile and the rail width on desktop | apps/web/src/lib/sidebar-state.ts | web-lib |
+| F-UI-07 | Sidebar toggle persists the rail on desktop and toggles the overlay drawer unpersisted on mobile | apps/web/src/lib/sidebar-state.ts | web-lib |
+| F-UI-08 | Sidebar toggle button sets viewport-appropriate title, aria-label and aria-expanded | apps/web/src/lib/sidebar-state.ts | web-lib |
+| F-UI-09 | `isDenseRoute` matches full-viewport routes (`/sessions`, `/ideas`, `/logs`) and their subpaths | apps/web/src/lib/sidebar-state.ts | web-lib |
+| F-UI-10 | `clampSize` rounds and clamps dragged split-pane sizes into pane bounds | apps/web/src/lib/split-width.ts | web-lib |
+| F-UI-11 | `parseStoredSize` clamps remembered split-pane widths and ignores missing or invalid values | apps/web/src/lib/split-width.ts | web-lib |
+| F-UI-12 | `resizeKeyAction` maps arrow keys to the divider orientation and Home/End to bounds | apps/web/src/lib/split-width.ts | web-lib |
+| F-NAV-06 | Palette term matching finds a task when every typed word matches its row, ranked below direct matches | apps/web/src/lib/command-palette.ts | web-lib |
+| F-NAV-07 | Palette lists matching repos and templates after pages and tasks of equal match strength (omitted when query is empty) | apps/web/src/lib/command-palette.ts | web-lib |
+| F-NAV-08 | Palette includes matching actions unranked and uncapped before the Ask Agent row | apps/web/src/lib/command-palette.ts | web-lib |
+| F-NAV-09 | Ask Agent row reads "Ask Agent…" on an empty query and "Ask Agent: <query>" when non-empty | apps/web/src/lib/command-palette.ts | web-lib |
+| F-CONN-05 | Connectivity state machine reports `database-down` after two failing DB probes and prioritises it over `worker-down` | apps/web/src/lib/connectivity.ts | web-lib |
+| F-CONN-06 | Connectivity state machine reports `no-internet` when the dashboard answers while the browser is offline, falling back to `offline` on probe failure | apps/web/src/lib/connectivity.ts | web-lib |
+| F-CONN-07 | Degraded connectivity probes back off exponentially (3 s, 6 s, 12 s, 15 s) and reset to healthy cadence on recovery | apps/web/src/lib/connectivity.ts | web-lib |
+| F-CONN-08 | Connectivity presentation assigns severity (`warning` vs `danger`) and explanatory copy for every degraded status | apps/web/src/lib/connectivity.ts | web-lib |
+| F-CONN-09 | Outage clock and retry countdown formatters render human durations and non-negative retry seconds | apps/web/src/lib/connectivity.ts | web-lib |
+| F-CONN-10 | Toast suppression hides 503/network errors during `database-down`, network errors during `no-internet`, and dispatches `devserver:connectivity-probe` | apps/web/src/lib/connectivity.ts | web-lib |
+| F-TASK-06 | Task action bar chooses one primary action by status, falling back to Back to Tasks when nothing is actionable | apps/web/src/lib/task-actions.ts | web-lib |
+| F-TASK-07 | Every task status has one primary action and at most three secondary buttons | apps/web/src/lib/task-actions.ts | web-lib |
+| F-TASK-08 | Delete is always offered and destructive actions stay off the bar at the end of the `⋯` menu | apps/web/src/lib/task-actions.ts | web-lib |
+| F-TASK-09 | Every visible task action is placed exactly once under its status and repository visibility rules | apps/web/src/lib/task-actions.ts | web-lib |
+| F-TASK-10 | Task posture line always emits a workspace segment (worktree, local folder, or no repository) followed by a git segment | apps/web/src/lib/task-posture.ts | web-lib |
+| F-TASK-11 | Task posture shows the git flow for remote heavy tasks (`Branch + PR`, `Direct commit`, `Patch`, `Untracked`) | apps/web/src/lib/task-posture.ts | web-lib |
+| F-TASK-12 | Local repos always read "never pushes", light tasks show "No git", and every segment has a one-sentence tooltip | apps/web/src/lib/task-posture.ts | web-lib |
+| F-TASK-13 | Task form Advanced summary reads "defaults" when every advanced field matches its default | apps/web/src/lib/task-form-advanced.ts | web-lib |
+| F-TASK-14 | Task form Advanced detects and summarises non-default vendor/model, billing, backup and post-completion action in display order | apps/web/src/lib/task-form-advanced.ts | web-lib |
+| F-TASK-15 | Task form Advanced ignores model differences until registry defaults load and clips long summary labels | apps/web/src/lib/task-form-advanced.ts | web-lib |
+| F-TASK-16 | Task form Advanced auto-opens when a template, prefill or edited task introduces a new non-default field | apps/web/src/lib/task-form-advanced.ts | web-lib |
+| F-TASK-18 | `buildTaskRequestBody` preserves exact POST/PATCH key order and coerces empty repo, blank models and same-vendor backup to null | apps/web/src/lib/task-form-body.ts | web-lib |
+| F-SET-01 | `APP_AREAS` defines unique area ids with non-empty labels and `general` as the default | apps/web/src/lib/settings-areas.ts | web-lib |
+| F-SET-02 | `envAreas` lists one `env:<group>` area per loaded group and keeps one fallback area while loading or empty | apps/web/src/lib/settings-areas.ts | web-lib |
+| F-SET-03 | `resolveSettingsArea` resolves known app areas and falls back to `general` for missing or unknown ids | apps/web/src/lib/settings-areas.ts | web-lib |
+| F-SET-04 | `resolveSettingsArea` validates `env:` areas against loaded groups while trusting deep links until groups load | apps/web/src/lib/settings-areas.ts | web-lib |
+| F-SET-05 | Settings area helpers map app areas to `SettingsForm` sections and round-trip env group names | apps/web/src/lib/settings-areas.ts | web-lib |
+| F-SESS-01 | Task-less CLI sessions group under one row per working-folder name across CLIs | apps/web/src/lib/session-groups.ts | web-lib |
+| F-SESS-02 | Sessions sharing a task key collapse into one row ordered live first, then newest | apps/web/src/lib/session-groups.ts | web-lib |
+| F-SESS-03 | `orphanTitle` names a task-less session by its folder basename, falling back to its label | apps/web/src/lib/session-groups.ts | web-lib |
+| F-SESS-04 | Transcript theme defaults to dark, switches only on `"light"`, toggles, and persists under a `devserver.` key | apps/web/src/lib/transcript-theme.ts | web-lib |
+| F-SESS-05 | Light and dark transcript palettes define the exact same set of CSS variables | apps/web/src/lib/transcript-theme.ts | web-lib |
+| F-IDEA-01 | `buildTreeIndex` orders sibling ideas by `sort_order` then `id` and lifts orphans with missing parents to root | apps/web/src/lib/idea-tree.ts | web-lib |
+| F-IDEA-02 | `planMove` reorders within a folder by writing only rows whose position changed | apps/web/src/lib/idea-tree.ts | web-lib |
+| F-IDEA-03 | `planMove` re-parents into another folder or root (`null`) and renumbers the source folder | apps/web/src/lib/idea-tree.ts | web-lib |
+| F-IDEA-04 | `canMoveUnder` and `planMove` refuse drops onto a node itself or into its own subtree | apps/web/src/lib/idea-tree.ts | web-lib |
+| F-IDEA-05 | `appendSortOrder` places a new idea after its siblings, including legacy all-zero rows | apps/web/src/lib/idea-tree.ts | web-lib |

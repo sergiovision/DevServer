@@ -4,13 +4,16 @@
  * Why it exists: when the browser drops off the network, the Next.js server
  * stops, or the worker dies, every panel used to fail on its own and the
  * operator got a burst of "Network error" / "Bad gateway (502)" toasts with no
- * single explanation. This module decides, from a stream of inputs, which one
- * of four states the dashboard is in, so one banner can explain it once and
- * the per-request toasts it already explains can be suppressed.
+ * single explanation. This module decides, from a stream of inputs, which
+ * state the dashboard is in, so one banner can explain it once and the
+ * per-request toasts it already explains can be suppressed.
  *
  * States: `online` | `offline` (the browser says so) | `server-down` (the
  * dashboard server did not answer, or answered the probe with an error) |
- * `worker-down` (the server answered but the worker did not).
+ * `database-down` (the server answered; its database did not) |
+ * `worker-down` (the server answered; the worker did not) | `no-internet`
+ * (the browser reports no network, yet the — usually loopback — dashboard
+ * still answers: agents cannot reach model providers or git hosts).
  *
  * Invariants:
  * - `next()` is pure: same machine state + input → same result.
@@ -24,6 +27,11 @@
  *   immediately. Once degraded, a different failure kind switches status
  *   immediately (e.g. worker-down → server-down) — the operator is already
  *   looking at the banner and deserves the accurate reason.
+ * - Worst tier first: a dead database outranks a dead worker (nothing loads
+ *   without it), and `no-internet` is reported only when everything the
+ *   dashboard depends on answers.
+ * - While degraded the probe backs off — 3 s, 6 s, 12 s, then every 15 s —
+ *   so a long outage does not hammer a struggling server from every tab.
  * - After the browser reports `online` again the status stays `offline`
  *   until a probe confirms the server is reachable; "the network is back"
  *   does not prove DevServer is.
@@ -34,14 +42,24 @@
  * because the fetch interceptor reads it outside the render cycle.
  */
 
-export type ConnectivityStatus = 'online' | 'offline' | 'server-down' | 'worker-down';
+export type ConnectivityStatus =
+  | 'online'
+  | 'offline'
+  | 'server-down'
+  | 'database-down'
+  | 'worker-down'
+  | 'no-internet';
 
 /** Everything the machine reacts to. */
 export type ConnectivityInput =
   | { kind: 'browser-offline' }
   | { kind: 'browser-online' }
-  /** The probe answered 2xx with its body: the server is up by definition. */
-  | { kind: 'probe-answered'; worker: boolean }
+  /**
+   * The probe answered 2xx with its body: the server is up by definition.
+   * `db` is absent when the route did not say; `browserOnline` is
+   * `navigator.onLine` when the answer arrived (absent = online).
+   */
+  | { kind: 'probe-answered'; worker: boolean; db?: boolean; browserOnline?: boolean }
   /** The probe request itself rejected (refused, DNS, timeout, offline). */
   | { kind: 'probe-threw' }
   /** The probe got an HTTP answer that was not 2xx (e.g. a proxy's 502). */
@@ -68,6 +86,8 @@ export const FAILURE_THRESHOLD = 2;
 export const HEALTHY_POLL_MS = 10_000;
 /** Poll faster while degraded (or a failure is unconfirmed) to notice recovery sooner. */
 export const DEGRADED_POLL_MS = 3_000;
+/** Ceiling of the back-off while degraded. */
+export const MAX_RETRY_MS = 15_000;
 
 /** The probe route; the fetch interceptor never toasts for it. */
 export const CONNECTIVITY_PROBE_URL = '/api/health/connectivity';
@@ -86,7 +106,9 @@ function failureStatus(input: ConnectivityInput): ConnectivityStatus | null {
     case 'probe-not-ok':
       return 'server-down';
     case 'probe-answered':
-      return input.worker ? null : 'worker-down';
+      if (input.db === false) return 'database-down';
+      if (!input.worker) return 'worker-down';
+      return input.browserOnline === false ? 'no-internet' : null;
     default:
       return null;
   }
@@ -127,8 +149,10 @@ export function next(
     };
   }
 
-  // A probe that answered at all proves the browser has a network.
-  const browserOnline = input.kind === 'probe-answered' ? true : current.browserOnline;
+  // A probe that answered proves the dashboard is reachable; the browser's
+  // own flag says whether anything beyond it is.
+  const browserOnline =
+    input.kind === 'probe-answered' ? input.browserOnline !== false : current.browserOnline;
 
   if (current.status === 'online') {
     const failureStreak = current.failureStreak + 1;
@@ -144,27 +168,87 @@ export function next(
   };
 }
 
-/**
- * How long to wait before the next probe. Fast while degraded or while a
- * failure awaits confirmation, so both the banner and the "restored" flash
- * appear within a few seconds of reality.
- */
-export function pollIntervalMs(state: ConnectivityMachineState): number {
-  return state.status === 'online' && state.failureStreak === 0 ? HEALTHY_POLL_MS : DEGRADED_POLL_MS;
+/** Back-off while degraded: `DEGRADED_POLL_MS` doubled per retry, capped at `MAX_RETRY_MS`. */
+export function retryDelayMs(attempt: number): number {
+  const n = Math.max(0, Math.floor(attempt));
+  return Math.min(MAX_RETRY_MS, DEGRADED_POLL_MS * 2 ** Math.min(n, 4));
 }
 
-/** Plain-language banner text; null for `online` (no banner). */
-export function bannerMessage(status: ConnectivityStatus): string | null {
+/**
+ * How long to wait before the next probe. Fast while a failure awaits
+ * confirmation, so the banner appears within a few seconds of reality; while
+ * degraded, backing off with every further failed probe.
+ */
+export function pollIntervalMs(state: ConnectivityMachineState): number {
+  if (state.status === 'online') return state.failureStreak === 0 ? HEALTHY_POLL_MS : DEGRADED_POLL_MS;
+  return retryDelayMs(state.failureStreak - FAILURE_THRESHOLD);
+}
+
+/** The banner's colour for a status. */
+export function statusSeverity(status: ConnectivityStatus): 'ok' | 'warning' | 'danger' {
+  if (status === 'online') return 'ok';
+  if (status === 'worker-down' || status === 'no-internet') return 'warning';
+  return 'danger';
+}
+
+export interface BannerCopy {
+  title: string;
+  body: string;
+}
+
+/** What the banner says: which tier broke and what that means; null for `online`. */
+export function bannerCopy(status: ConnectivityStatus): BannerCopy | null {
   switch (status) {
     case 'offline':
-      return 'You are offline. DevServer will reconnect when your network is back.';
+      return {
+        title: "You're offline",
+        body: 'This device has lost its network connection. The page stays as it was, but nothing can load or be saved until you are back online.',
+      };
     case 'server-down':
-      return 'The DevServer dashboard server is not responding. Retrying…';
+      return {
+        title: 'Dashboard server unreachable',
+        body: 'The DevServer dashboard server is not responding. What you see may be out of date, and actions will fail until it is back.',
+      };
+    case 'database-down':
+      return {
+        title: 'Database unavailable',
+        body: 'The dashboard cannot reach its database. Lists and task details cannot load or save until it is back.',
+      };
     case 'worker-down':
-      return 'The DevServer worker is not responding — tasks cannot start or report progress. Retrying…';
+      return {
+        title: 'Worker offline',
+        body: 'The DevServer worker is not responding. Tasks will not start and live logs are paused; queued work resumes when it is back.',
+      };
+    case 'no-internet':
+      return {
+        title: 'No internet connection',
+        body: 'The dashboard is still reachable, but agents cannot reach model providers or git hosts until the connection returns.',
+      };
     default:
       return null;
   }
+}
+
+/** `42s`, `3m 5s`, `2h 7m` — how long an outage has lasted. */
+export function formatDuration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/** Whole seconds until the next probe (never negative); null when none is scheduled. */
+export function secondsUntil(nextAt: number | null, now: number): number | null {
+  return nextAt === null ? null : Math.max(0, Math.ceil((nextAt - now) / 1000));
+}
+
+/** Window event asking the banner to probe now (a request just failed at the network). */
+export const CONNECTIVITY_PROBE_EVENT = 'devserver:connectivity-probe';
+
+/** Ask the banner to probe now. A no-op outside the browser. */
+export function requestConnectivityProbe(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(CONNECTIVITY_PROBE_EVENT));
 }
 
 export interface FailedRequest {
@@ -183,17 +267,21 @@ export interface FailedRequest {
  * - Any degraded status explains network failures (the request could not
  *   reach the server, or the server is gone).
  * - `worker-down` explains 502 (`proxyWorker`'s "Worker unreachable").
+ * - `database-down` explains 503 ("Database unavailable").
+ * - `no-internet` explains nothing else: the dashboard answers, so its HTTP
+ *   errors are real ones.
  * - `offline` / `server-down` explain the gateway family 502/503/504 that a
  *   reverse proxy answers while the server is away.
  *
  * A 503 carrying a DB diagnostic is not routed here at all — the provider
- * shows that sticky toast unconditionally, because the banner does not cover
- * a database outage.
+ * shows that sticky toast unconditionally, because it carries the hint.
  */
 export function shouldSuppressToast(status: ConnectivityStatus, failure: FailedRequest): boolean {
   if (status === 'online') return false;
   if (failure.isNetworkError) return true;
   if (status === 'worker-down') return failure.status === 502;
+  if (status === 'database-down') return failure.status === 503;
+  if (status === 'no-internet') return false;
   return failure.status === 502 || failure.status === 503 || failure.status === 504;
 }
 

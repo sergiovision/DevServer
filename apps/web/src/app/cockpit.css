@@ -1,143 +1,351 @@
-/*
- * cockpit.css — compact "cockpit" visual tokens layered over CoreUI.
- *
- * Purpose: the dashboard is an operator's control surface that stays open all
- * day; CoreUI's defaults (4rem header, roomy sidebar, large card radius) spend
- * vertical space on chrome instead of task data. This sheet tightens the shell
- * metrics, flattens card corners to 6 px, gives code/IDs one monospace token,
- * and introduces a single accent colour per theme. Flat styling only — no
- * gradients, gloss or skeuomorphic effects.
- *
- * Load order: imported by app/layout.tsx *after* globals.css so equal-
- * specificity rules here win. Everything is expressed through CoreUI
- * variables (`--cui-*`) or the `--cockpit-*` tokens below, and the dark theme
- * hooks the same `[data-coreui-theme="dark"]` attribute ThemeProvider sets on
- * <html>, so theme switching needs no extra code.
- *
- * Tokens
- *   --cockpit-header-height   shell header + sidebar brand row height (aligned)
- *   --cockpit-sidebar-width   expanded sidebar width
- *   --cockpit-nav-padding-y/x sidebar link padding
- *   --cockpit-radius          card / panel corner radius (6 px)
- *   --cockpit-font-mono       monospace stack for task keys, hashes, commands
- *   --cockpit-accent          accent for active nav, focus rings, links-as-UI
- *   --cockpit-accent-contrast text colour to put ON an accent fill
- *
- * Accent contrast (WCAG 2.x relative-luminance formula; AA = 4.5:1 for
- * normal text, 3:1 for UI components/large text):
- *   Light  #1d4ed8 on #ffffff (--cui-body-bg)       6.70:1  AA
- *          #1d4ed8 on #f3f4f7 (--cui-tertiary-bg)   6.09:1  AA (active nav bg)
- *          #ffffff on #1d4ed8 (accent fill)         6.70:1  AA
- *   Dark   #fb7185 on #212631 (--cui-body-bg)       5.63:1  AA
- *          #fb7185 on #2a303d (--cui-tertiary-bg)   4.91:1  AA (active nav bg)
- *          #212631 on #fb7185 (accent fill)         5.63:1  AA
- *   Not AA for small text: #fb7185 on #323a49 (--cui-secondary-bg) is 4.25:1 —
- *   fine for borders/icons (>= 3:1), do not use it for body text there.
- */
+/* Compact cockpit metrics and accent tokens, layered over CoreUI.
 
-:root,
-[data-coreui-theme="light"] {
-  --cockpit-header-height: 3.25rem;
-  --cockpit-sidebar-width: 200px;
-  --cockpit-nav-padding-y: 0.45rem;
-  --cockpit-nav-padding-x: 0.875rem;
-  --cockpit-radius: 6px;
-  --cockpit-font-mono: var(--cui-font-monospace, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-  --cockpit-accent: #1d4ed8;
-  --cockpit-accent-contrast: #ffffff;
+   The dashboard stays open all day, so the shell spends its height on task
+   data rather than chrome: a 42px header, a 184px sidebar that collapses to a
+   48px rail, 6px cards, tight tables and forms. Accent is blue in light mode
+   and rose in dark mode; both hook the `data-coreui-theme` attribute that
+   ThemeProvider sets on <html>. Loaded after globals.css and before
+   snowleopard.css (app/layout.tsx), which builds the Aqua chrome on these
+   tokens. */
+/* Shared compact metrics. Component-local variables are bound below because
+   CoreUI declares card/button/table tokens on the components themselves. */
+:root {
+  --app-sidebar-width-expanded: 184px;
+  --app-sidebar-width-collapsed: 48px;
+  --app-header-height: 42px;
+  --app-card-radius: 6px;
+  --app-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 }
-
+/* Accent tokens: blue in light mode, rose in dark mode. snowleopard.css builds its
+   Aqua chrome (gel buttons, window headers, scrollbars, focus glow) accordingly.
+   Light: #2563eb (4.56:1 on white); text and links take #1d4ed8 (6.65:1, 6.1:1
+   on the #f5f5f7 window bg). */
+:root, [data-coreui-theme="light"] {
+  --cui-primary: #2563eb;
+  --cui-primary-rgb: 37, 99, 235;
+  --cui-primary-hover: #1d4ed8;
+  --cui-primary-text-emphasis: #1e40af;
+  --cui-primary-bg-subtle: #dbeafe;
+  --cui-primary-border-subtle: #93c5fd;
+  --cui-primary-start: #2563eb;
+  --cui-primary-stop: #3b82f6;
+  --cui-link-color: #1d4ed8;
+  --cui-link-color-rgb: 29, 78, 216;
+  --cui-link-hover-color: #1e40af;
+  --cui-link-hover-color-rgb: 30, 64, 175;
+  --cui-focus-ring-color: rgba(var(--cui-primary-rgb), .25);
+  --app-primary-ink: #fff;
+  --app-accent-ink: #1d4ed8;
+  --app-focus-border: color-mix(in srgb, var(--cui-primary) 60%, #fff);
+  --app-focus-glow: 0 0 0 .2rem rgba(var(--cui-primary-rgb), .2), 0 0 6px 1px rgba(var(--cui-primary-rgb), .35);
+  --app-surface: #fff;
+  --app-terminal-info: #9cdcfe;
+  --app-terminal-bg: #1e1e1e;
+  --app-terminal-text: #d4d4d4;
+  --app-system-terminal-bg: var(--cui-dark, #1a1d23);
+  --app-terminal-error: #f48771;
+  --app-system-terminal-error: #f48771;
+  --app-terminal-warning: #dcdcaa;
+  --app-terminal-debug: #6a9955;
+  --app-event-time: #6a9955;
+  --app-event-type: #569cd6;
+  --app-session-busy: #198754;
+  --app-session-live: #20c997;
+  --app-session-idle: #ffc107;
+}
 [data-coreui-theme="dark"] {
-  --cockpit-accent: #fb7185;
-  --cockpit-accent-contrast: #212631;
+  --cui-body-bg: #0d0f12;
+  --cui-body-bg-rgb: 13, 15, 18;
+  --cui-body-color: #e5e7eb;
+  --cui-body-color-rgb: 229, 231, 235;
+  --cui-emphasis-color: #e5e7eb;
+  --cui-emphasis-color-rgb: 229, 231, 235;
+  --cui-secondary-color: #9ca3af;
+  --cui-secondary-color-rgb: 156, 163, 175;
+  --cui-tertiary-color: #9ca3af;
+  --cui-tertiary-bg: #1c1f26;
+  --cui-tertiary-bg-rgb: 28, 31, 38;
+  --cui-secondary-bg: #1c1f26;
+  --cui-border-color: #262933;
+  --cui-border-color-translucent: rgba(255, 255, 255, .08);
+  --app-surface: #15171c;
+  --cui-primary: #f43f5e;
+  --cui-primary-hover: #fb7185;
+  --cui-primary-rgb: 244, 63, 94;
+  --cui-info: #fb7185;
+  --cui-info-rgb: 251, 113, 133;
+  --cui-success: #10b981;
+  --cui-success-rgb: 16, 185, 129;
+  --cui-warning: #fb923c;
+  --cui-warning-rgb: 251, 146, 60;
+  --cui-danger: #e11d48;
+  --cui-danger-rgb: 225, 29, 72;
+  --cui-focus-ring-color: rgba(var(--cui-primary-rgb), .25);
+  --app-primary-ink: #0d0f12;
+  --app-accent-ink: #fb7185;
+  --app-focus-border: var(--cui-primary);
+  --app-focus-glow: 0 0 0 .15rem rgba(var(--cui-primary-rgb), .16);
+  --app-info-ink: #fb7185;
+  --app-success-ink: #34d399;
+  --app-warning-ink: #fb923c;
+  --header-bg: rgba(13, 15, 18, .94);
+  --app-terminal-info: #38bdf8;
+  --app-terminal-bg: #090a0d;
+  --app-terminal-text: #34d399;
+  --app-system-terminal-bg: #08090c;
+  --app-terminal-error: #fb7185;
+  --app-system-terminal-error: #f43f5e;
+  --app-terminal-warning: #fb923c;
+  --app-terminal-debug: #34d399;
+  --app-event-time: #9ca3af;
+  --app-event-type: #fb7185;
+  --app-session-busy: var(--cui-success);
+  --app-session-live: var(--cui-success);
+  --app-session-idle: var(--cui-warning);
 }
-
-/* ── Shell metrics ─────────────────────────────────────────────────────── */
-
-.header {
-  --cui-header-padding-y: 0.25rem;
-  min-height: var(--cockpit-header-height);
+[data-coreui-theme="dark"] {
+  --cui-primary-bg-subtle: rgba(244, 63, 94, .14);
+  --cui-primary-border-subtle: rgba(244, 63, 94, .4);
+  --cui-primary-text-emphasis: #fb7185;
+  --cui-card-bg: var(--app-surface);
+  --cui-link-color: var(--app-info-ink);
+  --cui-link-color-rgb: var(--cui-info-rgb);
+  --cui-link-hover-color: var(--app-accent-ink);
+  --cui-link-hover-color-rgb: var(--cui-primary-rgb);
 }
-
-/* Keep the sidebar brand row level with the header's bottom border. */
-.app-sidebar-header {
-  min-height: var(--cockpit-header-height);
-}
-
-.app-sidebar {
-  width: var(--cockpit-sidebar-width);
-}
-
-.app-sidebar-nav-title {
-  padding: 0.6rem var(--cockpit-nav-padding-x) 0.35rem;
-  font-size: 0.7rem;
-}
-
-.app-sidebar-nav-link {
-  gap: 0.6rem;
-  padding: var(--cockpit-nav-padding-y) var(--cockpit-nav-padding-x);
-  font-size: 0.875rem;
-}
-
-.app-sidebar-nav-link.active {
-  color: var(--cockpit-accent);
-  border-left-color: var(--cockpit-accent);
-}
-
-@media (min-width: 768px) {
-  .app-sidebar.collapsed .app-sidebar-nav-link.active {
-    border-right-color: var(--cockpit-accent);
-  }
-}
-
-.footer {
-  min-height: 2.5rem;
-  padding-top: 0.25rem;
-  padding-bottom: 0.25rem;
-}
-
-/* ── Cards ─────────────────────────────────────────────────────────────── */
-
+body { font-variant-numeric: tabular-nums; }
+/* Task keys, hashes and commands share one monospace stack. */
+code, kbd, pre, samp, .font-monospace { font-family: var(--app-font-mono); }
+.header { min-height: var(--app-header-height); --cui-header-brand-padding-y: 0; --cui-header-nav-link-padding-y: 0; }
+.footer { --cui-footer-min-height: 32px; font-size: .75rem; }
 .card {
-  --cui-card-border-radius: var(--cockpit-radius);
-  --cui-card-inner-border-radius: calc(var(--cockpit-radius) - 1px);
-  border-radius: var(--cockpit-radius);
+  --cui-card-bg: var(--app-surface);
+  --cui-card-border-radius: var(--app-card-radius);
+  --cui-card-cap-padding-y: 6px;
+  --cui-card-cap-padding-x: 10px;
+  --cui-card-spacer-y: 10px;
+  --cui-card-spacer-x: 10px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .04);
+}
+.card-header { font-size: .825rem; font-weight: 600; }
+.table { font-variant-numeric: tabular-nums; }
+.table > :not(caption) > * > * { padding: .25rem .45rem; font-size: .8125rem; vertical-align: middle; }
+.form-control, .form-select { padding: .25rem .5rem; font-size: .8125rem; border-radius: 4px; }
+.form-select { padding-right: 2rem; }
+.form-control:not(textarea), .form-select { min-height: 30px; }
+/* Aqua focus glow, rose in both themes (the button half lives in snowleopard.css,
+   whose gel shadows are !important). */
+.form-control:focus, .form-select:focus, .form-check-input:focus, .form-password .form-password-action:focus { border-color: var(--app-focus-border); box-shadow: var(--app-focus-glow); }
+.form-switch .form-check-input:focus:not(:checked) { --cui-form-switch-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='%23f08ea3'/%3e%3c/svg%3e"); }
+.btn { --cui-btn-focus-box-shadow: var(--app-focus-glow); }
+.btn-close { --cui-btn-close-focus-shadow: var(--app-focus-glow); }
+.nav-link:focus-visible { box-shadow: var(--app-focus-glow); }
+.pagination { --cui-pagination-focus-box-shadow: var(--app-focus-glow); }
+/* CoreUI's .text-primary paints the fill tone (#e11d48, ~4.3:1 on the window
+   bg); light text takes the darker accent ink instead. Dark is unchanged. */
+:root:not([data-coreui-theme="dark"]) .text-primary { color: var(--app-accent-ink) !important; }
+[data-coreui-theme="dark"] .form-check-input:checked { background-color: var(--cui-primary); border-color: var(--cui-primary); }
+[data-coreui-theme="dark"] .nav-pills { --cui-nav-pills-link-active-bg: var(--cui-primary); --cui-nav-pills-link-active-color: var(--app-primary-ink); }
+[data-coreui-theme="dark"] .nav-link { --cui-nav-link-color: var(--app-info-ink); --cui-nav-link-hover-color: var(--app-accent-ink); }
+.btn { --cui-btn-font-size: .8125rem; --cui-btn-padding-y: .25rem; --cui-btn-padding-x: .6rem; --cui-btn-border-radius: 4px; }
+.btn-sm, .btn-group-sm > .btn { --cui-btn-font-size: .75rem; --cui-btn-padding-y: .15rem; --cui-btn-padding-x: .4rem; min-height: 28px; }
+[data-coreui-theme] .btn-primary {
+  --cui-btn-bg: var(--cui-primary);
+  --cui-btn-border-color: var(--cui-primary);
+  --cui-btn-color: var(--app-primary-ink);
+  --cui-btn-hover-bg: var(--cui-primary-hover);
+  --cui-btn-hover-border-color: var(--cui-primary-hover);
+  --cui-btn-hover-color: var(--app-primary-ink);
+  --cui-btn-active-bg: var(--cui-primary-hover);
+  --cui-btn-active-border-color: var(--cui-primary-hover);
+  --cui-btn-active-color: var(--app-primary-ink);
+  --cui-btn-disabled-bg: var(--cui-primary);
+  --cui-btn-disabled-border-color: var(--cui-primary);
+}
+[data-coreui-theme] .btn-outline-primary { --cui-btn-color: var(--app-accent-ink); --cui-btn-border-color: var(--cui-primary); --cui-btn-hover-bg: var(--cui-primary); --cui-btn-hover-border-color: var(--cui-primary); --cui-btn-hover-color: var(--app-primary-ink); --cui-btn-active-bg: var(--cui-primary); --cui-btn-active-border-color: var(--cui-primary); --cui-btn-active-color: var(--app-primary-ink); }
+.badge { font-size: .72rem; padding: .18em .5em; font-weight: 600; border-radius: 9999px; letter-spacing: .02em; border: 1px solid transparent; }
+.badge.bg-primary { --badge-rgb: var(--cui-primary-rgb); --badge-ink: var(--app-accent-ink); }
+.badge.bg-success { --badge-rgb: var(--cui-success-rgb); --badge-ink: var(--app-success-ink); }
+.badge.bg-info { --badge-rgb: var(--cui-info-rgb); --badge-ink: var(--app-info-ink); }
+.badge.bg-warning { --badge-rgb: var(--cui-warning-rgb); --badge-ink: var(--app-warning-ink); }
+.badge.bg-danger { --badge-rgb: var(--cui-danger-rgb); --badge-ink: var(--cui-danger); }
+.badge.bg-secondary, .badge.bg-dark, .badge.bg-light { --badge-rgb: var(--cui-secondary-color-rgb); --badge-ink: var(--cui-secondary-color); }
+[data-coreui-theme="dark"] .badge:is(.bg-primary, .bg-success, .bg-info, .bg-warning, .bg-danger, .bg-secondary, .bg-dark, .bg-light) { background: rgba(var(--badge-rgb), .12) !important; color: var(--badge-ink) !important; border-color: rgba(var(--badge-rgb), .25); }
+[data-coreui-theme="dark"] .badge.bg-danger { --badge-ink: #fb7185; }
+.indicator-live { display: inline-block; flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--cui-success); box-shadow: 0 0 4px rgba(var(--cui-success-rgb), .3); animation: devserver-pulse 1.8s infinite ease-in-out; }
+@keyframes devserver-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .indicator-live { animation: none; } }
+
+/* Half-step utilities absent from CoreUI's spacing scale. */
+.py-0\.5 { padding-block: 2px !important; }
+.py-1\.5 { padding-block: 6px !important; }
+.px-1\.5 { padding-inline: 6px !important; }
+.px-2\.5 { padding-inline: 10px !important; }
+.p-1\.5 { padding: 6px !important; }
+.p-2\.5 { padding: 10px !important; }
+.mb-1\.5 { margin-bottom: 6px !important; }
+.mb-2\.5 { margin-bottom: 10px !important; }
+.me-1\.5 { margin-inline-end: 6px !important; }
+.gap-1\.5 { gap: 6px !important; }
+.g-1\.5 { --cui-gutter-x: 6px; --cui-gutter-y: 6px; }
+.g-2\.5 { --cui-gutter-x: 10px; --cui-gutter-y: 10px; }
+.line-clamp-2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.task-studio-grid { display: grid; gap: 12px; }
+.task-studio-grid > * { min-width: 0; }
+.task-studio .form-label { font-size: .78rem; font-weight: 600; margin-bottom: .2rem; text-transform: uppercase; letter-spacing: .03em; color: var(--cui-secondary-color); }
+.task-studio-actions { position: sticky; top: 0; z-index: 3; padding: 6px 12px; border-bottom: 1px solid var(--cui-border-color); background: var(--app-surface); flex-wrap: wrap; }
+.task-studio-controls { padding: 10px; background: var(--cui-body-bg); border: 1px solid var(--cui-border-color); border-radius: 6px; }
+.task-studio-controls .row { --cui-gutter-x: 8px; }
+.task-studio-controls .col-md-3, .task-studio-controls .col-md-9 { width: 100%; }
+.terminal-log { background: var(--app-terminal-bg); color: var(--app-terminal-text); font-family: var(--app-font-mono); font-size: 12px; line-height: 1.35; scrollbar-width: thin; scrollbar-color: #475569 #090a0d; }
+.terminal-log::-webkit-scrollbar { width: 6px; height: 6px; }
+.terminal-log::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+.modal-header, .modal-footer { padding: 6px 12px; }
+.modal-body { padding: 10px; }
+.ask-agent-panel { font-size: .8125rem; }
+.ask-agent-panel > header { min-height: 36px; }
+/* Command palette (⌘K): an Aqua sheet dropped under the header. Chrome comes
+   from snowleopard.css's window tokens; the selection is the accent, so both
+   follow the theme. */
+.command-palette .modal-dialog { max-width: 620px; margin: calc(var(--app-header-height) + 6px) auto 0; }
+.command-palette-search { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--sl-window-header-bg); border-bottom: 1px solid var(--sl-window-header-border); box-shadow: var(--sl-window-header-shadow); }
+.command-palette-search [cmdk-input] { flex: 1; min-width: 0; padding: 5px 10px; font-size: .9rem; color: var(--cui-body-color); background: var(--cui-body-bg); border: 1px solid var(--cui-border-color); border-radius: 6px; outline: none; }
+.command-palette-search [cmdk-input]:focus { border-color: var(--cui-primary); box-shadow: 0 0 0 3px rgba(var(--cui-primary-rgb), .25); }
+.command-palette-list { max-height: min(60dvh, 420px); overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
+.command-palette [cmdk-group-heading] { padding: 6px 8px 2px; font-size: .6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--cui-secondary-color); }
+.command-palette [cmdk-item] { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px; border-radius: 5px; font-size: .8125rem; color: var(--cui-body-color); cursor: pointer; }
+/* Solid hover tone, not a gradient: its lighter top stop dropped the ink
+   below AA. Light: white on #1d4ed8 ~6.6:1; dark: ink on #fb7185 ~7:1. */
+.command-palette [cmdk-item][data-selected="true"] { color: var(--app-primary-ink); background: var(--cui-primary-hover); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3); }
+.command-palette [cmdk-item][data-selected="true"] :is(.text-body-secondary, .command-palette-hint) { color: inherit !important; }
+/* An accent status badge would vanish on the highlighted row. */
+.command-palette [cmdk-item][data-selected="true"] .badge { background: rgba(255, 255, 255, .92) !important; color: #1d1d1f !important; }
+.command-palette-icon { flex-shrink: 0; width: 16px; height: 16px; opacity: .8; }
+.command-palette-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.command-palette-hint { flex-shrink: 0; font-size: .72rem; color: var(--cui-secondary-color); }
+.command-palette-footer { display: flex; gap: 14px; padding: 4px 12px; font-size: .72rem; color: var(--cui-secondary-color); background: var(--sl-window-footer-bg); border-top: 1px solid var(--sl-window-footer-border); }
+:is(.command-palette, .shortcut-sheet-list) kbd { display: inline-block; min-width: 1.5em; margin-inline-end: 2px; padding: 0 5px; font-family: inherit; font-size: .72rem; font-weight: 600; line-height: 1.5; text-align: center; color: var(--sl-btn-secondary-text); background: var(--sl-btn-secondary-bg); border: 1px solid var(--sl-btn-secondary-border); border-radius: 4px; box-shadow: var(--sl-btn-secondary-shadow); }
+.shortcut-sheet-section + .shortcut-sheet-section { margin-top: 10px; }
+.shortcut-sheet-heading { margin: 0 0 4px; font-size: .6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--cui-secondary-color); }
+.shortcut-sheet-list { margin: 0 0 6px; }
+.shortcut-sheet-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: .8125rem; border-bottom: 1px solid var(--cui-border-color-translucent); }
+.shortcut-sheet-row dt { font-weight: 400; }
+.shortcut-sheet-row dd { margin: 0; white-space: nowrap; }
+/* `j`/`k` selection in the task table and board (lib/use-shortcuts.ts). */
+.task-list-cursor tbody tr:focus-visible { outline: 2px solid var(--cui-primary); outline-offset: -2px; }
+.task-list-cursor tbody tr:focus-visible > * { --cui-table-bg-state: rgba(var(--cui-primary-rgb), .1); }
+.pipeline-card-main:focus-visible { outline: 2px solid var(--cui-primary); outline-offset: 2px; border-radius: 4px; }
+@media (max-width: 575.98px) {
+  .command-palette .modal-dialog { margin: 6px; }
+  .command-palette-footer { display: none; }
+}
+@media (pointer: coarse) { .command-palette [cmdk-item] { min-height: 40px; } }
+/* The task page's ⋯ menu: one glyph would make a sliver of a button. */
+.task-actions-more { min-width: 32px; }
+@media (pointer: coarse) { .task-actions-more { min-width: 40px; min-height: 40px; } }
+.repo-diagram-modal:not(.is-fullscreen) .modal-dialog { width: 96vw; height: 92dvh; margin: 2dvh auto; }
+.repo-diagram-modal:not(.is-fullscreen) .modal-content { border-radius: 6px; }
+.repo-diagram-canvas .node rect { rx: 4px; ry: 4px; }
+.empty-state { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 460px; margin: 0 auto; padding: 20px 12px; text-align: center; font-size: .8125rem; }
+.empty-state.is-compact { padding: 12px 4px; }
+.empty-state p { margin: 0; }
+.empty-state-icon { display: inline-flex; padding: 8px; border-radius: 10px; color: var(--app-accent-ink); background: rgba(var(--cui-primary-rgb), .1); }
+.empty-state-title { margin: 0; font-size: .9375rem; font-weight: 600; }
+.empty-state-example { color: var(--cui-secondary-color); font-size: .75rem; overflow-wrap: anywhere; }
+.empty-state-familiar { padding-top: 6px; border-top: 1px solid var(--cui-border-color); color: var(--cui-secondary-color); font-size: .75rem; font-style: italic; }
+.session-list-row { min-height: 48px; font-size: .8125rem; }
+.settings-layout { display: flex; flex-direction: column; gap: 10px; }
+.settings-nav .list-group-item { padding: .3rem .6rem; font-size: .8125rem; }
+.settings-nav-heading { padding: .5rem .6rem .15rem; font-size: .6875rem; text-transform: uppercase; letter-spacing: .04em; color: var(--cui-secondary-color); }
+.task-studio-controls .btn-group { flex-wrap: wrap; }
+.pipeline-lane .btn-sm { min-height: 22px; padding: 0 6px; }
+@media (min-width: 768px) {
+  .ideas-workbench { height: calc(100dvh - 90px); min-height: 240px; }
+  .ideas-workbench > .flex-grow-1 { height: 100%; overflow-y: auto; }
+  .settings-layout { flex-direction: row; height: calc(100dvh - 130px); min-height: 320px; }
+  .settings-nav { width: 200px; flex-shrink: 0; overflow-y: auto; }
+  .settings-pane { flex-grow: 1; min-width: 0; overflow-y: auto; }
+}
+@media (pointer: coarse) {
+  .btn-sm, .btn-group-sm > .btn, .pipeline-lane .btn-sm { min-height: 32px; }
+}
+@media (min-width: 1200px) {
+  .task-studio-grid { grid-template-columns: minmax(0, 65fr) minmax(0, 35fr); }
+  .task-observatory > .task-trace-pane { width: 55%; }
+  .task-observatory > .task-context-pane { width: 45%; }
 }
 
-.card-header {
-  padding-top: 0.5rem;
-  padding-bottom: 0.5rem;
+[data-coreui-theme="dark"] .btn-info, [data-coreui-theme="dark"] .btn-outline-info, [data-coreui-theme="dark"] .btn-ghost-info { --cui-btn-hover-bg: var(--cui-info); --cui-btn-hover-border-color: var(--cui-info); --cui-btn-hover-color: var(--app-primary-ink); --cui-btn-active-bg: var(--cui-info); --cui-btn-active-border-color: var(--cui-info); --cui-btn-active-color: var(--app-primary-ink); }
+[data-coreui-theme="dark"] .btn-info { --cui-btn-bg: var(--cui-info); --cui-btn-border-color: var(--cui-info); --cui-btn-color: var(--app-primary-ink); }
+[data-coreui-theme="dark"] .btn-outline-info, [data-coreui-theme="dark"] .btn-ghost-info { --cui-btn-color: var(--app-info-ink); }
+[data-coreui-theme="dark"] .btn-outline-info { --cui-btn-border-color: var(--cui-info); }
+
+[data-coreui-theme="dark"] .btn-success, [data-coreui-theme="dark"] .btn-outline-success, [data-coreui-theme="dark"] .btn-ghost-success { --cui-btn-hover-bg: var(--cui-success); --cui-btn-hover-border-color: var(--cui-success); --cui-btn-hover-color: var(--app-primary-ink); --cui-btn-active-bg: var(--cui-success); --cui-btn-active-border-color: var(--cui-success); --cui-btn-active-color: var(--app-primary-ink); }
+[data-coreui-theme="dark"] .btn-success { --cui-btn-bg: var(--cui-success); --cui-btn-border-color: var(--cui-success); --cui-btn-color: var(--app-primary-ink); }
+[data-coreui-theme="dark"] .btn-outline-success, [data-coreui-theme="dark"] .btn-ghost-success { --cui-btn-color: var(--app-success-ink); }
+[data-coreui-theme="dark"] .btn-outline-success { --cui-btn-border-color: var(--cui-success); }
+
+[data-coreui-theme="dark"] .btn-warning, [data-coreui-theme="dark"] .btn-outline-warning, [data-coreui-theme="dark"] .btn-ghost-warning { --cui-btn-hover-bg: var(--cui-warning); --cui-btn-hover-border-color: var(--cui-warning); --cui-btn-hover-color: var(--app-primary-ink); --cui-btn-active-bg: var(--cui-warning); --cui-btn-active-border-color: var(--cui-warning); --cui-btn-active-color: var(--app-primary-ink); }
+[data-coreui-theme="dark"] .btn-warning { --cui-btn-bg: var(--cui-warning); --cui-btn-border-color: var(--cui-warning); --cui-btn-color: var(--app-primary-ink); }
+[data-coreui-theme="dark"] .btn-outline-warning, [data-coreui-theme="dark"] .btn-ghost-warning { --cui-btn-color: var(--app-warning-ink); }
+[data-coreui-theme="dark"] .btn-outline-warning { --cui-btn-border-color: var(--cui-warning); }
+
+[data-coreui-theme="dark"] .btn-danger, [data-coreui-theme="dark"] .btn-outline-danger, [data-coreui-theme="dark"] .btn-ghost-danger { --cui-btn-hover-bg: var(--cui-danger); --cui-btn-hover-border-color: var(--cui-danger); --cui-btn-hover-color: var(--app-primary-ink); --cui-btn-active-bg: var(--cui-danger); --cui-btn-active-border-color: var(--cui-danger); --cui-btn-active-color: var(--app-primary-ink); }
+[data-coreui-theme="dark"] .btn-danger { --cui-btn-bg: var(--cui-danger); --cui-btn-border-color: var(--cui-danger); --cui-btn-color: var(--app-primary-ink); }
+[data-coreui-theme="dark"] .btn-outline-danger, [data-coreui-theme="dark"] .btn-ghost-danger { --cui-btn-color: var(--cui-danger); }
+[data-coreui-theme="dark"] .btn-outline-danger { --cui-btn-border-color: var(--cui-danger); }
+
+[data-coreui-theme="dark"] .header { --cui-header-bg: var(--header-bg); --cui-header-brand-color: var(--cui-emphasis-color); --cui-header-brand-hover-color: var(--cui-emphasis-color); }
+[data-coreui-theme="dark"] .card { --cui-card-cap-bg: transparent; }
+[data-coreui-theme="dark"] .table { --cui-table-bg: transparent; }
+
+/* Task form: the Advanced disclosure toggle (TaskForm.tsx). */
+.task-advanced-toggle:focus-visible { outline: 2px solid var(--cui-primary); outline-offset: 2px; }
+/* ─── Connectivity strip (components/ConnectivityBanner.tsx) ──────────────────
+   Sticks under the sticky header so it stays in view while the page scrolls.
+   Tinted from the CoreUI status colours, so it reads in light and dark. */
+.connectivity-live-region { position: sticky; top: var(--app-header-height); z-index: 1025; }
+.connectivity-banner {
+  --cb-rgb: var(--cui-danger-rgb);
+  display: flex; align-items: center; gap: .75rem; flex-wrap: wrap;
+  padding: .5rem 1rem;
+  font-size: .82rem; line-height: 1.35;
+  color: var(--cui-body-color);
+  background: color-mix(in srgb, rgb(var(--cb-rgb)) 12%, var(--cui-body-bg));
+  border-bottom: 1px solid rgba(var(--cb-rgb), .45);
+  box-shadow: inset 3px 0 0 rgb(var(--cb-rgb)), 0 2px 6px rgba(0, 0, 0, .06);
+  animation: connectivity-in .22s ease-out;
 }
-
-/* ── Monospace ─────────────────────────────────────────────────────────── */
-
-code,
-kbd,
-pre,
-samp,
-.font-monospace,
-.cockpit-mono {
-  font-family: var(--cockpit-font-mono);
+.connectivity-banner--warning { --cb-rgb: var(--cui-warning-rgb); }
+.connectivity-banner--ok { --cb-rgb: var(--cui-success-rgb); }
+.connectivity-banner__icon { width: 1.25rem; height: 1.25rem; flex-shrink: 0; color: rgb(var(--cb-rgb)); }
+.connectivity-banner--danger .connectivity-banner__icon { animation: devserver-pulse 1.8s infinite ease-in-out; }
+.connectivity-banner__text { display: flex; flex-direction: column; flex: 1 1 18rem; min-width: 0; }
+.connectivity-banner__text strong { font-weight: 600; }
+.connectivity-banner__text span { color: var(--cui-secondary-color); }
+.connectivity-banner__actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-left: auto; }
+.connectivity-banner__meta { color: var(--cui-secondary-color); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.connectivity-banner__btn {
+  display: inline-flex; align-items: center;
+  color: var(--cui-body-color);
+  background: var(--cui-body-bg);
+  border: 1px solid rgba(var(--cb-rgb), .55);
 }
-
-.cockpit-mono {
-  font-size: 0.85em;
-  font-variant-numeric: tabular-nums;
+.connectivity-banner__btn:hover, .connectivity-banner__btn:focus-visible {
+  color: var(--cui-body-color);
+  background: color-mix(in srgb, rgb(var(--cb-rgb)) 18%, var(--cui-body-bg));
+  border-color: rgb(var(--cb-rgb));
 }
-
-/* ── Accent ────────────────────────────────────────────────────────────── */
-
-.cockpit-accent {
-  color: var(--cockpit-accent);
+@keyframes connectivity-in { from { transform: translateY(-6px); opacity: 0; } to { transform: none; opacity: 1; } }
+/* While a tier is down the page's "live" dots would be lying: they go grey
+   and still until the strip clears. */
+html[data-connectivity]:not([data-connectivity="online"]):not([data-connectivity="no-internet"]) .indicator-live {
+  background: var(--cui-secondary-color); box-shadow: none; animation: none;
 }
-
-.cockpit-accent-fill {
-  background-color: var(--cockpit-accent);
-  color: var(--cockpit-accent-contrast);
+@media (prefers-reduced-motion: reduce) {
+  .connectivity-banner, .connectivity-banner--danger .connectivity-banner__icon { animation: none; }
 }
-
-/* Keyboard focus stays visible on every theme (>= 3:1 against both bgs). */
-:focus-visible {
-  outline: 2px solid var(--cockpit-accent);
-  outline-offset: 2px;
+@media (max-width: 575.98px) {
+  .connectivity-banner { padding: .5rem .75rem; }
+  .connectivity-banner__actions { margin-left: 0; width: 100%; justify-content: flex-end; }
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   CCard,
@@ -21,6 +21,12 @@ import {
   CFormSelect,
   CRow,
   CCol,
+  CDropdown,
+  CDropdownToggle,
+  CDropdownMenu,
+  CDropdownItem,
+  CDropdownDivider,
+  CTooltip,
 } from '@coreui/react-pro';
 import { AgentLog } from './AgentLog';
 import { TaskLog } from './TaskLog';
@@ -40,11 +46,33 @@ import { resolveVendorModel, vendorLabel } from '@/lib/agent-vendors';
 import { useAgentRegistry } from '@/lib/use-agent-registry';
 import { api, errorMessage, isApiError } from '@/lib/api-client';
 import { taskTypeEntry, taskTypeLabel, TASK_TYPE_BADGE } from '@/lib/task-types';
+import {
+  DESTRUCTIVE_TASK_ACTIONS,
+  arrangeTaskActions,
+  availableTaskActions,
+  type TaskActionId,
+} from '@/lib/task-actions';
+import { taskPosture, type PostureTone } from '@/lib/task-posture';
 
 // What the Fill Task call (`POST /api/tasks/generate`) may suggest.
 type GeneratedTaskFields = Partial<
   Pick<Task, 'description' | 'acceptance' | 'claude_model' | 'max_turns' | 'claude_mode' | 'skip_verify'>
 >;
+
+const POSTURE_TONE_CLASS: Record<PostureTone, string> = {
+  neutral: 'text-body-secondary',
+  info: 'text-info-emphasis',
+  warning: 'rounded-pill px-2 border border-warning-subtle bg-warning-subtle text-warning-emphasis',
+};
+
+/** How one action-bar entry looks and what it does; a link when `href` is set. */
+interface ActionSpec {
+  label: string;
+  onClick?: () => void;
+  href?: string;
+  disabled?: boolean;
+  title?: string;
+}
 
 interface TaskDetailProps {
   task: Task;
@@ -325,6 +353,82 @@ export function TaskDetail({ task, runs, events, ghost }: TaskDetailProps) {
     }
   }, [description, task.id, router]);
 
+  const posture = useMemo(
+    () =>
+      taskPosture({
+        task_type: task.task_type,
+        git_flow: task.git_flow,
+        repo_id: task.repo_id,
+        repo_provider: task.repo_provider,
+      }),
+    [task.task_type, task.git_flow, task.repo_id, task.repo_provider],
+  );
+
+  // Action bar: visibility and placement live in lib/task-actions.ts; this
+  // table only says what each action looks like and does.
+  const actions = useMemo(
+    () =>
+      arrangeTaskActions(
+        task.status,
+        availableTaskActions({ status: task.status, repo_id: task.repo_id, repo_clone_url: task.repo_clone_url }),
+      ),
+    [task.status, task.repo_id, task.repo_clone_url],
+  );
+  const actionSpecs: Record<TaskActionId, ActionSpec> = {
+    back: { label: 'Back to Tasks', onClick: () => router.push('/tasks') },
+    enqueue: { label: 'Enqueue', onClick: handleEnqueue },
+    reopen: { label: 'Reopen', onClick: handleReopen },
+    cancel: { label: 'Cancel', onClick: handleCancel },
+    continue: {
+      label: continuing ? 'Continuing…' : 'Continue',
+      onClick: handleContinue,
+      disabled: continuing,
+      title:
+        task.status === 'test'
+          ? 'Resume this task with the existing session & branch to act on notes left in the Notes panel'
+          : 'Resume this task from where it left off',
+    },
+    compact: {
+      label: compacting ? 'Compacting…' : 'Compact',
+      onClick: handleCompact,
+      disabled: compacting,
+      title: 'Summarise prior attempts via the system LLM — next retry starts fresh with the summary',
+    },
+    refreshGit: {
+      label: refreshing ? 'Refreshing...' : 'Refresh Git',
+      onClick: handleRefreshGit,
+      disabled: refreshing,
+    },
+    repoLink: {
+      label: 'Repo Link',
+      href: task.repo_clone_url?.replace(/\.git$/, ''),
+    },
+    forceReopen: { label: 'Force Reopen', onClick: handleForceReopen },
+    retire: { label: 'Retire', onClick: handleRetire },
+    delete: { label: 'Delete', onClick: handleDelete },
+  };
+  // One filled primary (Cancel keeps its danger colour), quiet outlined
+  // secondaries — colour marks the next step, not each action's kind.
+  const actionButton = (id: TaskActionId, primary: boolean) => {
+    const a = actionSpecs[id];
+    const link = a.href ? { as: 'a' as const, href: a.href, target: '_blank', rel: 'noopener noreferrer' } : {};
+    return (
+      <CButton
+        key={id}
+        color={primary ? (id === 'cancel' ? 'danger' : 'primary') : 'secondary'}
+        variant={primary ? undefined : 'outline'}
+        size={primary ? undefined : 'sm'}
+        disabled={a.disabled}
+        onClick={a.onClick}
+        title={a.title}
+        {...link}
+      >
+        {a.label}
+      </CButton>
+    );
+  };
+  const firstDestructive = actions.menu.findIndex((id) => DESTRUCTIVE_TASK_ACTIONS.has(id));
+
   return (
     <>
       {ghost?.detected && (
@@ -366,88 +470,56 @@ export function TaskDetail({ task, runs, events, ghost }: TaskDetailProps) {
         {['pending', 'queued', 'failed', 'blocked'].includes(task.status) && (
           <PredictionCard taskId={task.id} />
         )}
-        <div className="d-flex flex-wrap gap-2">
-          <CButton
-            color="outline-secondary"
-            onClick={() => router.push('/tasks')}
-          >
-            Back to Tasks
-          </CButton>
-          {task.status === 'pending' && (
-            <CButton color="success" onClick={handleEnqueue}>
-              Enqueue
-            </CButton>
-          )}
-          {task.status === 'test' && (
-            <CButton color="info" onClick={handleReopen}>
-              Reopen
-            </CButton>
-          )}
-          {(task.status === 'running' || task.status === 'queued') && (
-            <CButton color="danger" onClick={handleCancel}>
-              Cancel
-            </CButton>
-          )}
-          {(['running', 'queued', 'failed', 'blocked', 'cancelled', 'test'].includes(task.status)) && (
-            <CButton
-              color="info"
-              disabled={continuing}
-              onClick={handleContinue}
-              title={
-                task.status === 'test'
-                  ? 'Resume this task with the existing session & branch to act on notes left in the Notes panel'
-                  : 'Resume this task from where it left off'
-              }
-            >
-              {continuing ? 'Continuing…' : 'Continue'}
-            </CButton>
-          )}
-          {(['running', 'failed', 'blocked', 'cancelled'].includes(task.status)) && (
-            <CButton
-              color="secondary"
-              variant="outline"
-              disabled={compacting}
-              onClick={handleCompact}
-              title="Summarise prior attempts via the system LLM — next retry starts fresh with the summary"
-            >
-              {compacting ? 'Compacting…' : 'Compact'}
-            </CButton>
-          )}
-          {(task.status === 'running' || task.status === 'verifying' || task.status === 'failed' || task.status === 'queued') && (
-            <CButton color="warning" onClick={handleForceReopen}>
-              Force Reopen
-            </CButton>
-          )}
-          {(task.status === 'test' || task.status === 'failed' || task.status === 'cancelled') && (
-            <CButton color="dark" variant="outline" onClick={handleRetire}>
-              Retire
-            </CButton>
-          )}
-          <CButton
-            color="outline-danger"
-            onClick={handleDelete}
-          >
-            Delete
-          </CButton>
-          {task.repo_clone_url && (
-            <CButton
-              color="outline-primary"
-              href={task.repo_clone_url.replace(/\.git$/, '')}
-              target="_blank"
-              rel="noopener noreferrer"
-              as="a"
-            >
-              Repo Link
-            </CButton>
-          )}
-          {task.repo_id && (
-            <CButton
-              color="outline-info"
-              disabled={refreshing}
-              onClick={handleRefreshGit}
-            >
-              {refreshing ? 'Refreshing...' : 'Refresh Git'}
-            </CButton>
+        {/* Posture: where the run works and what it does with git (lib/task-posture.ts).
+            Each segment is focusable so its tooltip reaches the keyboard. */}
+        <ul className="list-unstyled d-flex flex-wrap align-items-center gap-1 small mb-2" aria-label="Run posture">
+          {posture.map((seg, i) => (
+            <li key={seg.key} className="d-inline-flex align-items-center gap-1">
+              {i > 0 && <span className="text-body-tertiary" aria-hidden="true">·</span>}
+              <CTooltip content={seg.tooltip} placement="bottom">
+                <span tabIndex={0} className={`d-inline-block ${POSTURE_TONE_CLASS[seg.tone]}`}>
+                  {seg.label}
+                </span>
+              </CTooltip>
+            </li>
+          ))}
+        </ul>
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          {actionButton(actions.primary, true)}
+          {actions.secondary.map((id) => actionButton(id, false))}
+          {actions.menu.length > 0 && (
+            <CDropdown placement="bottom-end">
+              <CDropdownToggle
+                color="secondary"
+                variant="outline"
+                size="sm"
+                caret={false}
+                className="task-actions-more"
+                aria-label="More task actions"
+                title="More task actions"
+              >
+                <span aria-hidden="true">⋯</span>
+              </CDropdownToggle>
+              <CDropdownMenu>
+                {actions.menu.map((id, i) => {
+                  const a = actionSpecs[id];
+                  return [
+                    i > 0 && i === firstDestructive && <CDropdownDivider key="divider" />,
+                    <CDropdownItem
+                      key={id}
+                      {...(a.href
+                        ? { href: a.href, target: '_blank', rel: 'noopener noreferrer' }
+                        : { as: 'button' as const, type: 'button' as const, onClick: a.onClick })}
+                      disabled={a.disabled}
+                      title={a.title}
+                      className={DESTRUCTIVE_TASK_ACTIONS.has(id) ? 'text-danger' : undefined}
+                    >
+                      {a.label}
+                    </CDropdownItem>,
+                  ];
+                })}
+              </CDropdownMenu>
+            </CDropdown>
           )}
           {refreshMsg && (
             <span className={`small text-${refreshMsg.type} align-self-center`}>{refreshMsg.text}</span>

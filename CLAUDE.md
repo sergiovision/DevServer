@@ -449,7 +449,7 @@ byte-offset tailing; `enrich_sessions` attributes sessions to tasks/repos;
 against the resolved `CLAUDE_HOME`), `services/codex_sessions.py`
 (`$CODEX_HOME/sessions`, list + tail only). Worker `routes/sessions_night.py`;
 web `/api/claude-sessions/**`, `/api/codex-sessions/**`,
-`components/SessionsView.tsx`. Text is capped then redacted via
+`components/sessions/SessionsView.tsx`. Text is capped then redacted via
 `services/secret_rules.py`. In Docker, bind-mount `~/.claude` / `~/.codex`
 read-only and set `CLAUDE_HOME` / `CODEX_HOME`.
 
@@ -478,7 +478,11 @@ read-only and set `CLAUDE_HOME` / `CODEX_HOME`.
   event payloads (`lib/analytics-metrics.ts`), `AnalyticsStatisticsModal.tsx`.
 - **Ask Agent history** — `lib/ask-agent-history.ts` (20 conversations in
   localStorage, secrets masked, no session id) and `lib/ask-agent-composer.ts`.
-- **Cockpit tokens** — `src/app/cockpit.css`, imported after `globals.css`.
+- **Skin** — `src/app/cockpit.css` then `src/app/snowleopard.css`, imported
+  after `globals.css` (the only look; light/dark via `ThemeProvider`);
+  `components/MacModalEnhancer.tsx` adds traffic-light controls to modals.
+- **Sidebar rail** — collapses to 48 px on desktop (`lib/sidebar-state.ts`,
+  key `devserver.sidebar.collapsed`).
 - **Feature catalogue** — `docs/feature-catalogue.md`; tests carry
   `// Feature: F-…` / `# Feature: F-…`; `node scripts/feature-coverage.mjs`
   (CI, non-blocking).

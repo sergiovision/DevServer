@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import './globals.css';
-// Cockpit tokens override globals — must stay after it.
+// Order matters: cockpit tokens override globals, and the Aqua skin builds on
+// both.
 import './cockpit.css';
+import './snowleopard.css';
 import { AppShell } from '@/components/AppShell';
 import { ThemeProvider } from '@/components/ThemeProvider';
 import { NotificationProvider } from '@/components/NotificationProvider';

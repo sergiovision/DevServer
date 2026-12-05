@@ -1,17 +1,26 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CONNECTIVITY_PROBE_EVENT,
   DEGRADED_POLL_MS,
   HEALTHY_POLL_MS,
+  MAX_RETRY_MS,
+  bannerCopy,
+  formatDuration,
   getConnectivityStatus,
   initialConnectivityState,
   isConnectivityProbeUrl,
   next,
   pollIntervalMs,
+  requestConnectivityProbe,
+  retryDelayMs,
+  secondsUntil,
   setConnectivityStatus,
   shouldSuppressToast,
+  statusSeverity,
   subscribeConnectivityStatus,
   type ConnectivityInput,
+  type ConnectivityStatus,
   type ConnectivityMachineState,
 } from './connectivity';
 
@@ -178,5 +187,126 @@ describe('connectivity status store', () => {
     setConnectivityStatus('offline');
     setConnectivityStatus('online');
     assert.deepEqual(seen, ['worker-down', 'online']);
+  });
+});
+
+const DB_DOWN: ConnectivityInput = { kind: 'probe-answered', worker: true, db: false };
+const LOOPBACK_ONLY: ConnectivityInput = { kind: 'probe-answered', worker: true, db: true, browserOnline: false };
+
+describe('database and internet tiers', () => {
+  // Feature: F-CONN-05
+  it('reports database-down after two probes that say the database is gone', () => {
+    const first = run(initialConnectivityState(), [DB_DOWN]);
+    assert.equal(first.state.status, 'online');
+    assert.equal(run(first.state, [DB_DOWN]).state.status, 'database-down');
+  });
+
+  // Feature: F-CONN-05
+  it('names the database before the worker when both are down', () => {
+    const both: ConnectivityInput = { kind: 'probe-answered', worker: false, db: false };
+    assert.equal(run(initialConnectivityState(), [both, both]).state.status, 'database-down');
+  });
+
+  // Feature: F-CONN-05
+  it('treats a probe without a db field as a healthy database', () => {
+    assert.equal(run(initialConnectivityState(), [HEALTHY, HEALTHY]).state.status, 'online');
+  });
+
+  // Feature: F-CONN-06
+  it('reports no-internet when the dashboard answers but the browser is offline', () => {
+    const { state } = run(initialConnectivityState(), [{ kind: 'browser-offline' }, LOOPBACK_ONLY]);
+    assert.equal(state.status, 'no-internet');
+    assert.equal(state.browserOnline, false);
+  });
+
+  // Feature: F-CONN-06
+  it('falls back to offline when a probe then throws, and restores once the network returns', () => {
+    const { state, restoredFlags } = run(initialConnectivityState(), [
+      { kind: 'browser-offline' },
+      LOOPBACK_ONLY,
+      THREW,
+      { kind: 'browser-online' },
+      HEALTHY,
+    ]);
+    assert.equal(state.status, 'online');
+    assert.deepEqual(restoredFlags, [false, false, false, false, true]);
+  });
+});
+
+describe('degraded back-off', () => {
+  // Feature: F-CONN-07
+  it('doubles the probe interval per failed retry up to the ceiling', () => {
+    assert.deepEqual(
+      [0, 1, 2, 3, 4, 10].map(retryDelayMs),
+      [DEGRADED_POLL_MS, 6000, 12000, MAX_RETRY_MS, MAX_RETRY_MS, MAX_RETRY_MS],
+    );
+    assert.equal(retryDelayMs(-3), DEGRADED_POLL_MS);
+  });
+
+  // Feature: F-CONN-07
+  it('backs off while an outage lasts and polls slowly again once healthy', () => {
+    const down = run(initialConnectivityState(), [THREW, THREW, THREW, THREW]).state;
+    assert.equal(pollIntervalMs(down), 12000);
+    assert.equal(pollIntervalMs(next(down, HEALTHY).state), HEALTHY_POLL_MS);
+  });
+});
+
+describe('banner presentation', () => {
+  // Feature: F-CONN-08
+  it('colours worker and internet trouble as warnings and the rest as danger', () => {
+    const expected: Record<ConnectivityStatus, string> = {
+      online: 'ok',
+      offline: 'danger',
+      'server-down': 'danger',
+      'database-down': 'danger',
+      'worker-down': 'warning',
+      'no-internet': 'warning',
+    };
+    for (const [status, severity] of Object.entries(expected)) {
+      assert.equal(statusSeverity(status as ConnectivityStatus), severity, status);
+    }
+  });
+
+  // Feature: F-CONN-08
+  it('has a title and an explanation for every degraded status and none for online', () => {
+    assert.equal(bannerCopy('online'), null);
+    for (const status of ['offline', 'server-down', 'database-down', 'worker-down', 'no-internet'] as const) {
+      const copy = bannerCopy(status);
+      assert.ok(copy && copy.title && copy.body, status);
+    }
+    assert.equal(bannerCopy('database-down')?.title, 'Database unavailable');
+  });
+
+  // Feature: F-CONN-09
+  it('formats the outage clock and the retry countdown', () => {
+    assert.equal(formatDuration(42_000), '42s');
+    assert.equal(formatDuration(185_000), '3m 5s');
+    assert.equal(formatDuration(7_620_000), '2h 7m');
+    assert.equal(formatDuration(-5), '0s');
+    assert.equal(secondsUntil(null, 1000), null);
+    assert.equal(secondsUntil(5_500, 1_000), 5);
+    assert.equal(secondsUntil(1_000, 9_000), 0);
+  });
+});
+
+describe('toasts the new tiers explain', () => {
+  // Feature: F-CONN-10
+  it('suppresses 503 while the database is down but not worker or validation errors', () => {
+    assert.equal(shouldSuppressToast('database-down', { status: 503, isNetworkError: false }), true);
+    assert.equal(shouldSuppressToast('database-down', { status: 502, isNetworkError: false }), false);
+    assert.equal(shouldSuppressToast('database-down', { status: 0, isNetworkError: true }), true);
+  });
+
+  // Feature: F-CONN-10
+  it('suppresses only network failures while the internet is down', () => {
+    assert.equal(shouldSuppressToast('no-internet', { status: 0, isNetworkError: true }), true);
+    assert.equal(shouldSuppressToast('no-internet', { status: 502, isNetworkError: false }), false);
+    assert.equal(shouldSuppressToast('no-internet', { status: 503, isNetworkError: false }), false);
+  });
+
+  // Feature: F-CONN-10
+  it('does nothing outside the browser when a probe is requested', () => {
+    assert.equal(CONNECTIVITY_PROBE_EVENT, 'devserver:connectivity-probe');
+    assert.doesNotThrow(() => requestConnectivityProbe());
   });
 });

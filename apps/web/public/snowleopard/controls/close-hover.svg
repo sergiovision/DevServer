@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 15 15" width="15" height="15">
+  <defs>
+    <radialGradient id="base" cx="50%" cy="30%" r="55%">
+      <stop offset="0%" stop-color="#ff8983"/>
+      <stop offset="40%" stop-color="#ff4742"/>
+      <stop offset="80%" stop-color="#db1c16"/>
+      <stop offset="100%" stop-color="#a80b06"/>
+    </radialGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.85"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.25"/>
+      <stop offset="70%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="rgba(0,0,0,0.3)"/>
+      <stop offset="100%" stop-color="rgba(0,0,0,0.6)"/>
+    </linearGradient>
+  </defs>
+  <!-- Outer rim shadow -->
+  <circle cx="7.5" cy="8" r="6.5" fill="rgba(0,0,0,0.18)"/>
+  <!-- Base candy orb -->
+  <circle cx="7.5" cy="7.5" r="6.5" fill="url(#base)"/>
+  
+  <!-- Inner bottom reflection -->
+  <ellipse cx="7.5" cy="11.5" rx="3.5" ry="1.5" fill="#ffffff" opacity="0.3"/>
+  <!-- Specular top liquid highlight -->
+  <ellipse cx="7.5" cy="4.2" rx="4.5" ry="2.5" fill="url(#gloss)"/>
+  <!-- Border -->
+  <circle cx="7.5" cy="7.5" r="6" fill="none" stroke="url(#borderGrad)" stroke-width="0.8"/>
+  <!-- Glyph symbol on hover / active -->
+  <path d="M4.8 4.2 L7.5 6.9 L10.2 4.2 L10.8 4.8 L8.1 7.5 L10.8 10.2 L10.2 10.8 L7.5 8.1 L4.8 10.8 L4.2 10.2 L6.9 7.5 L4.2 4.8 Z" fill="#4a0404" fill-rule="evenodd"/>
+</svg>

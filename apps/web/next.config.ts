@@ -48,7 +48,6 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: [
     '127.0.0.1',
     'localhost',
-    '100.124.243.58',  // current Tailscale IP (explicit belt-and-suspenders)
     '100.*.*.*',       // all Tailscale CGNAT addresses (100.64.0.0/10)
     '*.tail*.ts.net',  // Tailscale MagicDNS hostnames
     hostname(),

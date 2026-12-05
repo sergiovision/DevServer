@@ -1,5 +1,14 @@
 'use client';
 
+/**
+ * The dashboard chrome: sidebar (desktop rail or mobile drawer), sticky
+ * header, connectivity strip, page body and footer, plus the page-wide
+ * overlays (Ask Agent, command palette, modal window controls).
+ *
+ * Rail/drawer decisions live in `lib/sidebar-state.ts`; this component only
+ * binds them to React state, `matchMedia` and localStorage.
+ */
+
 import React, { useCallback, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import {
@@ -16,10 +25,50 @@ import { Sidebar } from './Sidebar';
 import { AskAgentLauncher } from './AskAgentLauncher';
 import { CommandPalette } from './CommandPalette';
 import { ConnectivityBanner } from './ConnectivityBanner';
+import { MacModalEnhancer } from './MacModalEnhancer';
 import { UpdateNotice } from './UpdateNotice';
 import { useTheme } from './ThemeProvider';
+import {
+  SIDEBAR_DESKTOP_QUERY,
+  effectiveRailCollapsed,
+  isDenseRoute,
+  readCollapsed,
+  sidebarToggleLabels,
+  sidebarWidthVar,
+  toggleSidebar,
+  writeCollapsed,
+} from '@/lib/sidebar-state';
 
-const COLLAPSE_KEY = 'devserver.sidebar.collapsed';
+const HOST_NAME = process.env.NEXT_PUBLIC_HOSTNAME;
+const HOST_USER = process.env.NEXT_PUBLIC_USER;
+
+/** localStorage, or null where it is unavailable (privacy modes throw on access). */
+function browserStorage(): Storage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tracks the rail/drawer breakpoint so the markup agrees with the CSS.
+ * Starts false so the server render and the first client render match, then
+ * corrects after hydration.
+ */
+function useIsDesktop(): boolean {
+  const [isDesktop, setIsDesktop] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia(SIDEBAR_DESKTOP_QUERY);
+    const apply = () => setIsDesktop(mq.matches);
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, []);
+
+  return isDesktop;
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { theme, toggleTheme } = useTheme();
@@ -28,67 +77,73 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // preference is applied in an effect right after hydration.
   const [collapsed, setCollapsed] = useState(false);
   const pathname = usePathname();
+  const isDesktop = useIsDesktop();
 
-  // Restore the operator's stored rail preference after hydration.
   useEffect(() => {
-    try {
-      setCollapsed(localStorage.getItem(COLLAPSE_KEY) === '1');
-    } catch {
-      setCollapsed(false); // storage unavailable — expanded is the default
-    }
+    setCollapsed(readCollapsed(browserStorage()));
   }, []);
 
-  // One button, two jobs: the sidebar is a rail on desktop and a drawer on
-  // mobile, matching the breakpoint the CSS uses. Manual toggles persist.
-  const handleToggle = useCallback(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      setSidebarVisible((v) => !v);
-      return;
-    }
-    setCollapsed((v) => {
-      try {
-        localStorage.setItem(COLLAPSE_KEY, v ? '0' : '1');
-      } catch {
-        /* storage unavailable — the toggle still works for this session */
-      }
-      return !v;
-    });
+  const setCollapsedPersisted = useCallback((next: boolean) => {
+    setCollapsed(next);
+    writeCollapsed(browserStorage(), next);
   }, []);
+
+  const toggleLabels = sidebarToggleLabels({ isDesktop, collapsed, drawerOpen: sidebarVisible });
+
+  const handleToggle = useCallback(() => {
+    const next = toggleSidebar({ isDesktop, collapsed, drawerOpen: sidebarVisible });
+    if (next.persist) setCollapsedPersisted(next.collapsed);
+    else setSidebarVisible(next.drawerOpen);
+  }, [isDesktop, collapsed, sidebarVisible, setCollapsedPersisted]);
 
   // Setup wizard gets a clean full-screen layout — no sidebar, header, or footer.
   if (pathname === '/setup') {
-    return <>{children}</>;
+    return (
+      <>
+        <MacModalEnhancer />
+        {children}
+      </>
+    );
   }
 
+  const railCollapsed = effectiveRailCollapsed(collapsed, isDesktop);
+  const dense = isDenseRoute(pathname);
+
   return (
-    <div className="app-shell d-flex">
+    <div
+      className="app-shell d-flex"
+      // The left gutter for anything positioned `fixed` (the Ask Agent button).
+      style={{ '--app-sidebar-width': sidebarWidthVar(isDesktop, railCollapsed) } as React.CSSProperties}
+    >
       <Sidebar
         visible={sidebarVisible}
         onVisibleChange={setSidebarVisible}
-        collapsed={collapsed}
+        collapsed={railCollapsed}
+        onCollapsedChange={setCollapsedPersisted}
+        isDesktop={isDesktop}
+        hostName={HOST_NAME}
       />
       <div className="wrapper d-flex flex-column min-vh-100 flex-grow-1">
-        {/* Above the header so an outage is the first thing on screen. */}
-        <ConnectivityBanner />
         <CHeader position="sticky" className="mb-0 p-0">
-          <CContainer fluid className="px-3">
+          <CContainer fluid className="px-2 px-sm-3 d-flex align-items-center">
             <button
               type="button"
-              className="btn btn-link nav-link px-2 app-sidebar-toggler"
+              className="btn btn-link nav-link px-2 app-sidebar-toggler d-flex align-items-center justify-content-center"
+              style={{ minWidth: 40, minHeight: 40 }}
               onClick={handleToggle}
-              aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
-              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              aria-expanded={!collapsed}
+              aria-label={toggleLabels.ariaLabel}
+              title={toggleLabels.title}
+              aria-expanded={toggleLabels.ariaExpanded}
             >
               <CIcon icon={cilMenu} size="lg" />
             </button>
             <CHeaderBrand
               className="me-auto d-flex align-items-center gap-2"
-              style={{ minWidth: 0 }}
+              style={{ minWidth: 0, overflow: 'hidden' }}
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/icon.png" alt="" height={28} width={28} className="brand-mark flex-shrink-0" />
-              <span className="fs-5 fw-semibold flex-shrink-0">DevServer</span>
+              <img src="/icon.png" alt="" height={22} width={22} className="brand-mark flex-shrink-0" />
+              <span className="fs-6 fw-bold text-truncate">DevServer</span>
               {/* Decorative — always says the same thing. Dropped on the
                   narrowest screens so the host below keeps its room. */}
               <span
@@ -97,31 +152,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 Dashboard
               </span>
-              {/* Which machine you are looking at — same values the footer
-                  shows, but up here it stays visible on mobile, where the
-                  footer is a scroll away. Truncates rather than pushing the
-                  header wider on a narrow screen. */}
-              {process.env.NEXT_PUBLIC_HOSTNAME && (
+              {/* Which machine you are looking at. Up here it stays visible on
+                  mobile; truncates rather than widening the header. */}
+              {HOST_NAME && (
                 <span
                   className="text-body-secondary fw-normal text-truncate"
-                  style={{ fontSize: '0.78rem', minWidth: 0 }}
-                  title={`Host this dashboard runs on: ${process.env.NEXT_PUBLIC_HOSTNAME}`}
+                  style={{ fontSize: '0.78rem', minWidth: 0, maxWidth: 180 }}
+                  title={`Host this dashboard runs on: ${HOST_NAME}`}
                 >
-                  {process.env.NEXT_PUBLIC_HOSTNAME}
-                  {process.env.NEXT_PUBLIC_USER && (
-                    <span className="text-body-tertiary">
-                      ({process.env.NEXT_PUBLIC_USER})
-                    </span>
-                  )}
+                  {HOST_NAME}
+                  {HOST_USER && <span className="text-body-tertiary">({HOST_USER})</span>}
                 </span>
               )}
             </CHeaderBrand>
             <CHeaderNav>
               <CNavItem>
                 <button
-                  className="btn btn-link nav-link px-2"
+                  type="button"
+                  className="btn btn-link nav-link px-2 d-flex align-items-center justify-content-center"
+                  style={{ minWidth: 40, minHeight: 40 }}
                   onClick={toggleTheme}
-                  title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+                  title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
                   aria-label="Toggle theme"
                 >
                   <CIcon icon={theme === 'light' ? cilMoon : cilSun} size="lg" />
@@ -130,30 +181,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </CHeaderNav>
           </CContainer>
         </CHeader>
+        {/* Lost network, dashboard server, database or worker: one strip that
+            says which, sticky under the header. */}
+        <ConnectivityBanner />
         <div className="body flex-grow-1">
-          <CContainer fluid className="py-4 px-4">
+          <CContainer
+            fluid
+            className={dense ? 'py-1 px-1.5' : 'py-1.5 px-2 px-md-3 app-body-container'}
+          >
             {children}
           </CContainer>
         </div>
-        <CFooter className="px-4">
-          {/* Host and user moved to the header brand — they are the same
-              values and duplicating them here bought nothing. */}
-          <div className="text-body-secondary small">
-            v{process.env.NEXT_PUBLIC_VERSION}
-          </div>
-          <div className="ms-3">
+        {!dense && (
+          <CFooter className="px-3 py-1 d-flex flex-column flex-sm-row gap-2 align-items-start align-items-sm-center">
+            <div className="text-body-secondary small">v{process.env.NEXT_PUBLIC_VERSION}</div>
             <UpdateNotice />
-          </div>
-          <div className="ms-auto text-body-secondary small">
-            DevServer &copy; {new Date().getFullYear()}
-          </div>
-        </CFooter>
+            <div className="ms-sm-auto text-body-secondary small">
+              DevServer &copy; {new Date().getFullYear()}
+            </div>
+          </CFooter>
+        )}
       </div>
       {/* Present on every dashboard page. The `/setup` early return above keeps
           it off the wizard without a second condition. */}
       <AskAgentLauncher />
       {/* ⌘K palette, `?` shortcut list; needs AssistantProvider (layout.tsx). */}
       <CommandPalette />
+      <MacModalEnhancer />
     </div>
   );
 }

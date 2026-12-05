@@ -2,7 +2,7 @@
  * Ask Agent composer logic — pure, DOM-free decisions behind the input box.
  *
  * Why it exists: keyboard handling, prompt recall, the `/` command menu,
- * `@` mentions, "edit and resend" and Markdown export are each small, but
+ * `@` mentions and their picker, "edit and resend" and Markdown export are each small, but
  * tangled into a 600-line React component they were untestable and drifted.
  * The panel now asks this module *what* to do and only performs the side
  * effect (focus, fetch, download).
@@ -10,14 +10,19 @@
  * Invariants:
  * - Enter sends, Shift+Enter inserts a newline, an IME composition is never
  *   interrupted, and ↑/↓ only recall prompts when the caret is at the edge —
- *   so multi-line editing keeps normal arrow-key behaviour.
+ *   so multi-line editing keeps normal arrow-key behaviour. ⌘/Ctrl+Enter
+ *   always sends; on a touch-primary device plain Enter is a newline; while a
+ *   turn streams the operator may keep typing but Enter sends nothing.
+ * - Recalled prompts come from a browser-local ring of the last 50 sent
+ *   prompts, so they survive a reload; a prompt that looks like it holds a
+ *   credential is never kept there (nor sent at all — `looksLikeSecret`).
  * - Mention resolution never fails the turn: an unresolvable or erroring
  *   mention leaves the raw `@token` in the question and adds no context
  *   (the panel must stay usable when Postgres is down).
  * - Exported Markdown passes through the same secret masking as storage.
  */
 
-import { maskParams, maskSecretsInText, type ConversationMessage } from './ask-agent-history';
+import { maskParams, maskSecretsInText, type ConversationMessage, type StorageLike } from './ask-agent-history';
 
 // ── Keyboard decisions ──────────────────────────────────────────────────────
 
@@ -25,17 +30,26 @@ export interface ComposerKeyInput {
   key: string;
   shiftKey: boolean;
   isComposing: boolean;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
   value: string;
   selectionStart: number;
   selectionEnd: number;
-  /** The `/` command menu is showing at least one command. */
+  /** The `/` command menu or the `@` mention picker is showing at least one row. */
   slashMenuOpen: boolean;
   /** The operator is currently stepping through recalled prompts. */
   recalling: boolean;
+  /** A turn is streaming: typing is allowed, sending is not. */
+  busy?: boolean;
+  /** `(pointer: coarse)` — a touch-primary device, whose Enter is a newline. */
+  coarsePointer?: boolean;
 }
 
 export type ComposerKeyAction =
   | 'send'
+  /** Claim the key and do nothing (Enter while a turn streams). */
+  | 'ignore'
   | 'newline'
   | 'recall-previous'
   | 'recall-next'
@@ -57,7 +71,7 @@ export function decideComposerKey(input: ComposerKeyInput): ComposerKeyAction {
     if ((input.key === 'Enter' && !input.shiftKey) || input.key === 'Tab') return 'menu-select';
   }
 
-  if (input.key === 'Enter') return input.shiftKey ? 'newline' : 'send';
+  if (input.key === 'Enter') return decideEnter(input);
   if (input.key === 'ArrowUp' && !input.shiftKey) {
     if (input.value === '' || (collapsed && input.selectionStart === 0)) return 'recall-previous';
     // While stepping through recalled prompts the caret sits at the end, so
@@ -72,6 +86,15 @@ export function decideComposerKey(input: ComposerKeyInput): ComposerKeyAction {
     return 'default';
   }
   return 'default';
+}
+
+function decideEnter(input: ComposerKeyInput): ComposerKeyAction {
+  if (input.shiftKey || input.altKey) return 'newline';
+  const chord = Boolean(input.metaKey || input.ctrlKey);
+  // Touch keyboards have no Shift+Enter worth the name: Enter is a newline
+  // there, and only Send (or a chord on an attached keyboard) sends.
+  if (!chord && input.coarsePointer) return 'newline';
+  return input.busy ? 'ignore' : 'send';
 }
 
 // ── Prompt recall (↑ / ↓) ───────────────────────────────────────────────────
@@ -93,6 +116,58 @@ export interface RecallResult {
 /** Earlier user prompts of a transcript, oldest first, for recall. */
 export function userPrompts(messages: readonly Pick<ConversationMessage, 'role' | 'content' | 'local'>[]): string[] {
   return messages.filter((m) => m.role === 'user' && !m.local && m.content.trim()).map((m) => m.content);
+}
+
+// The ring of sent prompts, kept in this browser across conversations.
+export const PROMPT_HISTORY_KEY = 'devserver-ask-agent-prompts';
+export const PROMPT_HISTORY_MAX = 50;
+
+/** True when `text` holds something the shared masking rules would hide. */
+export function looksLikeSecret(text: string): boolean {
+  return maskSecretsInText(text) !== text;
+}
+
+/**
+ * Add a sent prompt: newest last, moved to the end when repeated, capped. A
+ * blank or credential-looking prompt leaves the ring unchanged.
+ */
+export function pushPrompt(list: readonly string[], prompt: string, max = PROMPT_HISTORY_MAX): string[] {
+  const p = prompt.trim();
+  if (!p || looksLikeSecret(p)) return [...list];
+  return [...list.filter((x) => x !== p), p].slice(-max);
+}
+
+/** The stored ring; unreadable or malformed storage reads as empty. */
+export function loadPromptHistory(storage: StorageLike | null): string[] {
+  if (!storage) return [];
+  try {
+    const parsed: unknown = JSON.parse(storage.getItem(PROMPT_HISTORY_KEY) || '[]');
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string').slice(-PROMPT_HISTORY_MAX)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePromptHistory(storage: StorageLike | null, list: readonly string[]): void {
+  if (!storage) return;
+  try {
+    storage.setItem(PROMPT_HISTORY_KEY, JSON.stringify(list.slice(-PROMPT_HISTORY_MAX)));
+  } catch {
+    /* storage full or disabled — recall is a convenience */
+  }
+}
+
+/**
+ * What ↑ walks through: this conversation's prompts that the ring does not
+ * hold (a conversation reopened from history predates it), then the ring, so
+ * the newest sent prompt is always the first one recalled.
+ */
+export function recallList(ring: readonly string[], transcriptPrompts: readonly string[]): string[] {
+  const held = new Set(ring);
+  const older = transcriptPrompts.filter((p) => !held.has(p.trim()) && !looksLikeSecret(p));
+  return [...older, ...ring];
 }
 
 export function recallPrevious(
@@ -173,7 +248,12 @@ export function helpMarkdown(): string {
     '- `@repo:name` — a repository',
     '- `@idea:123` — an idea',
     '',
-    '**Keys** — Enter sends · Shift+Enter new line · ↑/↓ recall earlier prompts · Esc closes',
+    '**Picker** — type `@` to pick a task, repo or idea: ↑/↓ move, Tab or Enter insert, Esc closes',
+    '',
+    '**Keys** — Enter sends · Shift+Enter new line · ⌘/Ctrl+Enter also sends (on a touch screen Enter is a new line) ·',
+    '↑/↓ recall earlier prompts · Esc closes. You can type the next question while an answer streams; only Stop aborts it.',
+    '',
+    'Never paste a password, token or API key: such a message is not sent. Put credentials in Settings.',
   ].join('\n');
 }
 
@@ -381,6 +461,135 @@ export function createListMentionResolver(getJson: JsonGetter): MentionResolver 
     const row = findIdeaById(rows, mention.ref);
     return row ? summariseIdea(row) : null;
   };
+}
+
+// ── Mention picker ──────────────────────────────────────────────────────────
+
+/** A row of the `@` picker. */
+export interface PickerItem {
+  id: string;
+  kind: MentionKind;
+  /** As shown: `DS-42`, `web`, `#7`. */
+  label: string;
+  description: string;
+  /** What a pick puts in place of the typed `@…`. */
+  insert: string;
+}
+
+/** The `@word` being typed at the caret. */
+export interface MentionInProgress {
+  start: number;
+  end: number;
+  /** The text after `@` (and after `repo:` / `idea:` when one was typed). */
+  query: string;
+  /** Narrowed by a typed `repo:` / `idea:` prefix; null = every kind. */
+  kind: MentionKind | null;
+}
+
+/**
+ * The mention being typed at `caret`, or null. `@` must start the text or
+ * follow whitespace or an opening bracket (so an e-mail address is not one),
+ * and the word must end at the caret.
+ */
+export function mentionQuery(text: string, caret: number): MentionInProgress | null {
+  const before = text.slice(0, caret);
+  const match = /(^|[\s([{])@([^\s@"]*)$/.exec(before);
+  if (!match) return null;
+  if (caret < text.length && /^\S/.test(text.slice(caret))) return null;
+  const start = match.index + match[1].length;
+  const typed = match[2];
+  const prefix = /^(repo|idea):/i.exec(typed);
+  if (prefix) {
+    return { start, end: caret, query: typed.slice(prefix[0].length), kind: prefix[1].toLowerCase() as MentionKind };
+  }
+  return { start, end: caret, query: typed, kind: null };
+}
+
+// What `parseMentions` reads back: a pick must produce a token it recognises.
+const TASK_KEY_TOKEN = /^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+$/;
+const REPO_NAME_TOKEN = /^[A-Za-z0-9._/-]*[A-Za-z0-9]$/;
+
+export interface MentionLists {
+  tasks: readonly { task_key: string; title: string }[];
+  repos: readonly { name: string; provider?: string | null }[];
+  ideas: readonly { id: number; title: string; kind?: string | null }[];
+}
+
+/** Every pickable row, tasks then repos then ideas; names a mention cannot carry are left out. */
+export function mentionCandidates(lists: MentionLists): PickerItem[] {
+  const tasks = lists.tasks
+    .filter((t) => TASK_KEY_TOKEN.test(t.task_key))
+    .map<PickerItem>((t) => ({
+      id: `task:${t.task_key}`,
+      kind: 'task',
+      label: t.task_key,
+      description: t.title,
+      insert: `@${t.task_key}`,
+    }));
+  const repos = lists.repos
+    .filter((r) => REPO_NAME_TOKEN.test(r.name))
+    .map<PickerItem>((r) => ({
+      id: `repo:${r.name}`,
+      kind: 'repo',
+      label: r.name,
+      description: r.provider ? `repository · ${r.provider}` : 'repository',
+      insert: `@repo:${r.name}`,
+    }));
+  const ideas = lists.ideas.map<PickerItem>((i) => ({
+    id: `idea:${i.id}`,
+    kind: 'idea',
+    label: `#${i.id}`,
+    description: i.kind === 'folder' ? `${i.title} (folder)` : i.title,
+    insert: `@idea:${i.id}`,
+  }));
+  return [...tasks, ...repos, ...ideas];
+}
+
+/**
+ * Rows whose label or description holds every typed term, label-prefix
+ * matches first, then input order; at most `limit`.
+ */
+export function filterPicker(items: readonly PickerItem[], query: string, limit = 12): PickerItem[] {
+  const q = query.trim().toLowerCase();
+  const terms = q.split(/\s+/).filter(Boolean);
+  const bare = (label: string) => label.replace(/^#/, '').toLowerCase();
+  return items
+    .map((item, index) => ({ item, index, hay: `${item.label}\n${item.description}`.toLowerCase() }))
+    .filter(({ hay }) => terms.every((term) => hay.includes(term)))
+    .map((row) => ({ ...row, rank: q && bare(row.item.label).startsWith(q) ? 0 : 1 }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .slice(0, limit)
+    .map((row) => row.item);
+}
+
+/** Per-kind caps: a narrowed picker shows 12 of its kind; otherwise 5 tasks, 3 repos, 3 ideas. */
+const PICKER_LIMITS: Record<MentionKind, number> = { task: 5, repo: 3, idea: 3 };
+const NARROWED_LIMIT = 12;
+
+/** The picker's rows for the mention being typed. */
+export function mentionPickerItems(candidates: readonly PickerItem[], mention: MentionInProgress): PickerItem[] {
+  const kinds: MentionKind[] = mention.kind ? [mention.kind] : ['task', 'repo', 'idea'];
+  return kinds.flatMap((kind) =>
+    filterPicker(
+      candidates.filter((c) => c.kind === kind),
+      mention.query,
+      mention.kind ? NARROWED_LIMIT : PICKER_LIMITS[kind],
+    ),
+  );
+}
+
+/**
+ * Replace `range` of `text` with `insert`. A pick at the end of the text gets
+ * a trailing space so the operator can keep typing.
+ */
+export function applyPick(
+  text: string,
+  range: { start: number; end: number },
+  insert: string,
+): { text: string; caret: number } {
+  const after = text.slice(range.end);
+  const glue = after === '' ? ' ' : '';
+  return { text: text.slice(0, range.start) + insert + glue + after, caret: range.start + insert.length + glue.length };
 }
 
 // ── Edit and resend ─────────────────────────────────────────────────────────

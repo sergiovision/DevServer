@@ -1,21 +1,14 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CBadge, CButton, CFormTextarea, CSpinner } from '@coreui/react-pro';
+import { CBadge, CSpinner } from '@coreui/react-pro';
 import CIcon from '@coreui/icons-react';
-import {
-  cilX,
-  cilPlus,
-  cilCheckAlt,
-  cilBan,
-  cilChevronBottom,
-  cilHistory,
-  cilCloudDownload,
-  cilActionUndo,
-} from '@coreui/icons';
+import { cilChevronBottom } from '@coreui/icons';
 import { useAssistantContext } from './AssistantProvider';
 import { AskAgentMarkdown } from './AskAgentMarkdown';
-import { AskAgentHistory } from './AskAgentHistory';
+import { ActionCard, type DecideHandler } from './ask-agent/ActionCard';
+import { Composer } from './ask-agent/Composer';
+import { HistoryMenu } from './ask-agent/HistoryMenu';
 import {
   askAgent,
   decideAction,
@@ -40,23 +33,17 @@ import {
   type HistoryState,
 } from '@/lib/ask-agent-history';
 import {
-  IDLE_RECALL,
   canEditAndResend,
   conversationToMarkdown,
   createListMentionResolver,
-  decideComposerKey,
   editAndResend,
   exportFileName,
-  filterSlashCommands,
   helpMarkdown,
+  looksLikeSecret,
   parseMentions,
   parseSlashCommand,
-  recallNext,
-  recallPrevious,
   resolveMentions,
-  slashQuery,
   userPrompts,
-  type PromptRecallState,
   type SlashCommandName,
 } from '@/lib/ask-agent-composer';
 
@@ -119,6 +106,10 @@ function toChatTurns(messages: readonly Message[]): ChatTurn[] {
 
 const MENTION_TIMEOUT_MS = 5000;
 
+/** Said instead of sending a message that looks like it holds a credential. */
+const SECRET_REFUSAL =
+  'That message looks like it contains a password, token or API key, so it was **not sent** — chat text goes to the AI model provider. Enter credentials in Settings instead, then ask again without the value.';
+
 const SUGGESTIONS_BY_ROUTE: Record<string, string[]> = {
   '/': ['What am I looking at here?', 'Why is a task still queued?'],
   '/tasks': ['How do I create a task?', 'What does “blocked” mean?'],
@@ -146,13 +137,10 @@ export function AskAgentPanel({ onClose }: { onClose: () => void }) {
   const [conversationId, setConversationId] = useState<string>(newConversationId);
   const [history, setHistory] = useState<HistoryState>(emptyHistory);
   const [showHistory, setShowHistory] = useState(false);
-  const [slashIndex, setSlashIndex] = useState(0);
-  const [slashDismissed, setSlashDismissed] = useState(false);
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const recallRef = useRef<PromptRecallState>(IDLE_RECALL);
   // Set by anything that changes the transcript; the save effect clears it.
   // Opening or starting a conversation must not bump it in the LRU order.
   const dirtyRef = useRef(false);
@@ -215,32 +203,45 @@ export function AskAgentPanel({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      // A popup above the panel claims Escape first (lib/use-escape.ts or Composer).
+      if (e.key === 'Escape' && !e.defaultPrevented) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const startResize = useCallback((event: React.MouseEvent) => {
+  const startResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 && event.pointerType === 'mouse') return;
     event.preventDefault();
     const startX = event.clientX;
     const startWidth = Number(
       window.localStorage.getItem(WIDTH_KEY) || DEFAULT_WIDTH,
     );
-    const onMove = (e: MouseEvent) => {
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Best-effort capture
+    }
+    const onMove = (e: PointerEvent) => {
       const next = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, startWidth + (startX - e.clientX)));
       setWidth(next);
     };
     const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       setWidth((w) => {
-        window.localStorage.setItem(WIDTH_KEY, String(w));
+        try {
+          window.localStorage.setItem(WIDTH_KEY, String(w));
+        } catch {
+          // storage unavailable
+        }
         return w;
       });
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   }, []);
 
   /** Fold one stream event into the in-flight assistant message. */
@@ -326,7 +327,6 @@ export function AskAgentPanel({ onClose }: { onClose: () => void }) {
         );
       }
       dirtyRef.current = false;
-      recallRef.current = IDLE_RECALL;
       if (sessionId) {
         // Best-effort: drop the worker-side session so the next question starts a
         // genuinely fresh conversation instead of resuming this one. The
@@ -408,7 +408,6 @@ export function AskAgentPanel({ onClose }: { onClose: () => void }) {
   const runCommand = useCallback(
     (command: SlashCommandName) => {
       setInput('');
-      setSlashDismissed(false);
       switch (command) {
         case 'new':
           newChat();
@@ -441,6 +440,11 @@ export function AskAgentPanel({ onClose }: { onClose: () => void }) {
         runCommand(command);
         return;
       }
+      if (looksLikeSecret(question)) {
+        setInput('');
+        setMessages((prev) => [...prev, { ...emptyMessage('assistant', SECRET_REFUSAL), local: true }]);
+        return;
+      }
 
       const priorTurns = toChatTurns(messages);
       const userMsg = emptyMessage('user', question);
@@ -449,7 +453,6 @@ export function AskAgentPanel({ onClose }: { onClose: () => void }) {
       setMessages((prev) => [...prev, userMsg, replyMsg]);
       setInput('');
       setShowHistory(false);
-      recallRef.current = IDLE_RECALL;
       dirtyRef.current = true;
       setBusy(true);
 
@@ -544,61 +547,7 @@ export function AskAgentPanel({ onClose }: { onClose: () => void }) {
     () => SUGGESTIONS_BY_ROUTE[page.route] ?? ['What can DevServer do?', 'How do I create a task?'],
     [page.route],
   );
-
-  const query = slashQuery(input);
-  const slashItems = query === null || slashDismissed ? [] : filterSlashCommands(query);
-  const slashMenuOpen = slashItems.length > 0;
-  const activeSlashIndex = slashMenuOpen ? Math.min(slashIndex, slashItems.length - 1) : 0;
-
-  const onComposerKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    const el = event.currentTarget;
-    const action = decideComposerKey({
-      key: event.key,
-      shiftKey: event.shiftKey,
-      isComposing: event.nativeEvent.isComposing,
-      value: el.value,
-      selectionStart: el.selectionStart,
-      selectionEnd: el.selectionEnd,
-      slashMenuOpen,
-      recalling: recallRef.current.index !== null,
-    });
-    switch (action) {
-      case 'send':
-        event.preventDefault();
-        void send(input);
-        return;
-      case 'recall-previous':
-      case 'recall-next': {
-        event.preventDefault();
-        const step = action === 'recall-previous' ? recallPrevious : recallNext;
-        const result = step(userPrompts(messages), recallRef.current, input);
-        recallRef.current = result.state;
-        setInput(result.value);
-        return;
-      }
-      case 'menu-up':
-        event.preventDefault();
-        setSlashIndex((activeSlashIndex - 1 + slashItems.length) % slashItems.length);
-        return;
-      case 'menu-down':
-        event.preventDefault();
-        setSlashIndex((activeSlashIndex + 1) % slashItems.length);
-        return;
-      case 'menu-select':
-        event.preventDefault();
-        runCommand(slashItems[activeSlashIndex].name);
-        return;
-      case 'menu-close':
-        // Close the menu only; the drawer's window-level Esc must not fire.
-        event.preventDefault();
-        event.stopPropagation();
-        setSlashDismissed(true);
-        return;
-      default:
-        return;
-    }
-  };
-
+  const transcriptPrompts = useMemo(() => userPrompts(messages), [messages]);
   const hasTranscript = messages.some((m) => !m.local);
 
   return (
@@ -609,7 +558,7 @@ export function AskAgentPanel({ onClose }: { onClose: () => void }) {
     >
       <div
         className="ask-agent-resizer"
-        onMouseDown={startResize}
+        onPointerDown={startResize}
         role="separator"
         aria-orientation="vertical"
         title="Drag to resize"
@@ -653,155 +602,84 @@ export function AskAgentPanel({ onClose }: { onClose: () => void }) {
           </select>
         )}
 
-        <div className="ms-auto d-flex gap-1">
-          <CButton
-            size="sm" color="secondary" variant="ghost"
-            active={showHistory}
-            onClick={() => setShowHistory((open) => !open)}
-            title="Recent conversations (/history)" aria-label="Recent conversations"
-          >
-            <CIcon icon={cilHistory} />
-          </CButton>
-          <CButton
-            size="sm" color="secondary" variant="ghost"
-            onClick={exportConversation} disabled={!hasTranscript}
-            title="Export as Markdown (/export)" aria-label="Export as Markdown"
-          >
-            <CIcon icon={cilCloudDownload} />
-          </CButton>
-          <CButton
-            size="sm" color="secondary" variant="ghost"
-            onClick={newChat} title="New conversation (/new)" aria-label="New conversation"
-          >
-            <CIcon icon={cilPlus} />
-          </CButton>
-          <CButton
-            size="sm" color="secondary" variant="ghost"
-            onClick={onClose} title="Close (Esc)" aria-label="Close"
-          >
-            <CIcon icon={cilX} />
-          </CButton>
+        <div className="ms-auto d-flex align-items-center gap-1">
+          <HistoryMenu
+            conversations={history.conversations}
+            currentId={conversationId}
+            canExport={hasTranscript}
+            open={showHistory}
+            onOpenChange={setShowHistory}
+            onOpen={openConversation}
+            onRename={renameStoredConversation}
+            onDelete={deleteStoredConversation}
+            onNewChat={newChat}
+            onExport={exportConversation}
+          />
+          <button
+            type="button"
+            className="mac-btn-new ms-1"
+            onClick={newChat}
+            title="New conversation — start a fresh chat (/new)"
+            aria-label="New conversation"
+          />
+          <button
+            type="button"
+            className="btn-close mac-btn-close"
+            onClick={onClose}
+            title="Close (Esc)"
+            aria-label="Close"
+          />
         </div>
       </header>
 
       <div ref={listRef} className="flex-grow-1 px-3 py-3" style={{ overflowY: 'auto' }}>
-        {showHistory ? (
-          <AskAgentHistory
-            conversations={history.conversations}
-            activeId={conversationId}
-            onOpen={openConversation}
-            onRename={renameStoredConversation}
-            onDelete={deleteStoredConversation}
-            onNew={newChat}
-          />
-        ) : (
-          <>
-            {messages.length === 0 && (
-              <div className="text-body-secondary">
-                <p className="mb-2">
-                  Ask about DevServer, or about the screen you are on right now.
-                </p>
-                <div className="d-flex flex-column align-items-start gap-1">
-                  {suggestions.map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      className="btn btn-sm btn-link p-0 text-start"
-                      onClick={() => send(s)}
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
-                <p className="small text-body-tertiary mt-3 mb-0">
-                  Type <code>/</code> for commands, <code>@TASK-KEY</code>, <code>@repo:name</code> or{' '}
-                  <code>@idea:id</code> to add context.
-                </p>
-              </div>
-            )}
-
-            {messages.map((m) => (
-              <MessageBubble
-                key={m.id}
-                message={m}
-                busy={busy}
-                onDecide={(action, decision) => onDecide(m.id, action, decision)}
-              />
-            ))}
-          </>
+        {messages.length === 0 && (
+          <div className="text-body-secondary">
+            <p className="mb-2">
+              Ask about DevServer, or about the screen you are on right now.
+            </p>
+            <div className="d-flex flex-column align-items-start gap-1">
+              {suggestions.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className="btn btn-sm btn-link p-0 text-start"
+                  onClick={() => send(s)}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+            <p className="small text-body-tertiary mt-3 mb-0">
+              Type <code>/</code> for commands, <code>@TASK-KEY</code>, <code>@repo:name</code> or{' '}
+              <code>@idea:id</code> to add context.
+            </p>
+          </div>
         )}
+
+        {messages.map((m) => (
+          <MessageBubble
+            key={m.id}
+            message={m}
+            busy={busy}
+            onDecide={(action, decision) => onDecide(m.id, action, decision)}
+          />
+        ))}
       </div>
 
-      <footer className="border-top p-2 position-relative">
-        {slashMenuOpen && (
-          <div
-            className="list-group position-absolute shadow-sm"
-            style={{ bottom: '100%', left: 8, right: 8, zIndex: 10 }}
-            role="listbox"
-            aria-label="Commands"
-          >
-            {slashItems.map((command, index) => (
-              <button
-                key={command.name}
-                type="button"
-                role="option"
-                aria-selected={index === activeSlashIndex}
-                className={`list-group-item list-group-item-action py-1 small${index === activeSlashIndex ? ' active' : ''}`}
-                // mousedown, not click: keep focus in the textarea.
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  runCommand(command.name);
-                }}
-              >
-                <code className={index === activeSlashIndex ? 'text-reset' : ''}>/{command.name}</code>
-                <span className="ms-2">{command.description}</span>
-              </button>
-            ))}
-          </div>
-        )}
-        <CFormTextarea
-          ref={textareaRef}
-          rows={2}
-          value={input}
-          placeholder="Ask about this page…  (Enter sends · Shift+Enter new line · / commands · @ mentions)"
-          onChange={(e) => {
-            recallRef.current = IDLE_RECALL;
-            setSlashDismissed(false);
-            setSlashIndex(0);
-            setInput(e.target.value);
-          }}
-          onKeyDown={onComposerKeyDown}
-          disabled={busy}
-        />
-        <div className="d-flex align-items-center gap-2 mt-2">
-          <small className="text-body-tertiary text-truncate" title={page.path}>
-            {page.entity?.key || page.entity?.name || page.path}
-          </small>
-          <div className="ms-auto d-flex gap-2">
-            {!busy && canEditAndResend(messages) && (
-              <CButton
-                size="sm" color="secondary" variant="ghost"
-                onClick={onEditAndResend}
-                title="Put the stopped prompt back in the box and drop the stopped answer"
-              >
-                <CIcon icon={cilActionUndo} className="me-1" />Edit and resend
-              </CButton>
-            )}
-            {busy && (
-              <CButton
-                size="sm" color="secondary" variant="outline"
-                onClick={() => abortRef.current?.abort()}
-              >
-                Stop
-              </CButton>
-            )}
-            <CButton size="sm" color="primary" disabled={busy || !input.trim()}
-                     onClick={() => send(input)}>
-              {busy ? <CSpinner size="sm" /> : 'Send'}
-            </CButton>
-          </div>
-        </div>
-      </footer>
+      <Composer
+        value={input}
+        onChange={setInput}
+        busy={busy}
+        onSend={send}
+        onCommand={runCommand}
+        onStop={() => abortRef.current?.abort()}
+        onEditAndResend={!busy && canEditAndResend(messages) ? onEditAndResend : undefined}
+        transcriptPrompts={transcriptPrompts}
+        textareaRef={textareaRef}
+        footerLabel={page.entity?.key || page.entity?.name || page.path}
+        footerTitle={page.path}
+      />
     </aside>
   );
 }
@@ -813,7 +691,7 @@ function MessageBubble({
 }: {
   message: Message;
   busy: boolean;
-  onDecide: (action: ProposedAction, decision: 'approve' | 'reject') => void;
+  onDecide: DecideHandler;
 }) {
   const mine = message.role === 'user';
   return (
@@ -913,79 +791,4 @@ function ToolTimeline({ tools }: { tools: ToolActivity[] }) {
 
 function prettyToolName(name: string): string {
   return name.replace(/^mcp__DevServer__/, '');
-}
-
-const RISK_COLOR: Record<string, string> = {
-  low: 'info',
-  medium: 'warning',
-  high: 'danger',
-};
-
-function ActionCard({
-  action,
-  busy,
-  onDecide,
-}: {
-  action: ProposedAction;
-  busy: boolean;
-  onDecide: (action: ProposedAction, decision: 'approve' | 'reject') => void;
-}) {
-  const decided = action.decided;
-  return (
-    <div
-      className="mt-2 rounded p-2"
-      style={{
-        border: '1px solid var(--cui-border-color)',
-        background: 'var(--cui-body-bg)',
-      }}
-    >
-      <div className="d-flex align-items-center gap-2 mb-1">
-        <CBadge color={RISK_COLOR[action.risk] || 'secondary'} shape="rounded-pill">
-          {action.kind.replace(/_/g, ' ')}
-        </CBadge>
-        <small className="text-body-secondary">
-          {decided ? 'proposed' : action.stale ? 'expired' : 'needs your approval'}
-        </small>
-      </div>
-      <div className="small mb-2">{action.summary}</div>
-      {Object.keys(action.params || {}).length > 0 && (
-        <pre
-          className="small mb-2 p-1 rounded"
-          style={{
-            background: 'var(--cui-tertiary-bg)',
-            fontSize: '0.75rem',
-            overflowX: 'auto',
-          }}
-        >
-          {JSON.stringify(action.params, null, 2)}
-        </pre>
-      )}
-      {decided ? (
-        <small className="text-body-secondary">
-          {decided === 'approve' ? 'Approved — running…' : 'Rejected.'}
-        </small>
-      ) : action.stale ? (
-        // Pending actions live in the worker's memory; after a reload this one
-        // can no longer be approved — ask again to get a fresh proposal.
-        <small className="text-body-secondary">
-          Expired — this proposal was not decided before the chat was saved. Ask again to re-propose it.
-        </small>
-      ) : (
-        <div className="d-flex gap-2">
-          <CButton
-            size="sm" color="primary" disabled={busy}
-            onClick={() => onDecide(action, 'approve')}
-          >
-            <CIcon icon={cilCheckAlt} className="me-1" />Run
-          </CButton>
-          <CButton
-            size="sm" color="secondary" variant="outline" disabled={busy}
-            onClick={() => onDecide(action, 'reject')}
-          >
-            <CIcon icon={cilBan} className="me-1" />Cancel
-          </CButton>
-        </div>
-      )}
-    </div>
-  );
 }

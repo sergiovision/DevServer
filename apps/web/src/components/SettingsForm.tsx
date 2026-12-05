@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * The application settings stored in the `settings` table, plus the
+ * Confluence connection kept in .env. The Settings page shows one section at
+ * a time (`section`); the others stay mounted but hidden, so an unsaved edit
+ * survives switching areas and Save still writes every section's values.
+ */
 import { useCallback, useEffect, useState } from 'react';
 import {
   CCard,
@@ -23,11 +29,20 @@ import {
 } from '@/lib/agent-vendors';
 import { useAgentRegistry } from '@/lib/use-agent-registry';
 import { api, isApiError } from '@/lib/api-client';
+import type { SettingsSection } from '@/lib/settings-areas';
 import { ModelCombobox } from './ModelCombobox';
 
 interface SettingsFormProps {
   settings: Record<string, unknown>;
+  /** The section on show; null hides the whole form (another area is open). */
+  section: SettingsSection | null;
 }
+
+const SECTION_TITLES: Record<Exclude<SettingsSection, 'confluence'>, string> = {
+  general: 'General',
+  llm: 'System LLM',
+  memory: 'Memory & Reality Gate',
+};
 
 /** Settings values arrive as JSON — strip the wrapping quotes if any. */
 function unquote(val: unknown): string {
@@ -64,7 +79,7 @@ function buildDraft(raw: Record<string, unknown>) {
   };
 }
 
-export function SettingsForm({ settings: initial }: SettingsFormProps) {
+export function SettingsForm({ settings: initial, section }: SettingsFormProps) {
   const agentRegistry = useAgentRegistry();
   const [draft, setDraft] = useState(() => buildDraft(initial));
   const [saving, setSaving] = useState(false);
@@ -137,163 +152,164 @@ export function SettingsForm({ settings: initial }: SettingsFormProps) {
     }
   }, [draft]);
 
+  const formSection = section === 'confluence' ? null : section;
+
   return (
     <>
-      {/* General Settings */}
-      <CCard className="mb-4">
-        <CCardHeader><strong>General</strong></CCardHeader>
-        <CCardBody>
-          {error && <CAlert color="danger" className="py-2">{error}</CAlert>}
-          {saved && <CAlert color="success" className="py-2">Settings saved.</CAlert>}
-          <CForm onSubmit={(e) => { e.preventDefault(); handleSave(); }}>
-            <CRow className="mb-3">
-              <CCol md={4}>
-                <CFormLabel>Max Concurrency</CFormLabel>
-                <CFormInput
-                  type="number"
-                  min="1"
-                  max="10"
-                  value={String(draft.max_concurrency)}
-                  onChange={(e) => set('max_concurrency', parseInt(e.target.value) || 1)}
-                />
-              </CCol>
-            </CRow>
+      <div hidden={formSection === null}>
+        <CCard className="mb-4">
+          <CCardHeader><strong>{formSection ? SECTION_TITLES[formSection] : ''}</strong></CCardHeader>
+          <CCardBody>
+            {error && <CAlert color="danger" className="py-2">{error}</CAlert>}
+            {saved && <CAlert color="success" className="py-2">Settings saved.</CAlert>}
+            <CForm onSubmit={(e) => { e.preventDefault(); handleSave(); }}>
+              <div hidden={formSection !== 'general'}>
+                <CRow className="mb-3">
+                  <CCol md={4}>
+                    <CFormLabel>Max Concurrency</CFormLabel>
+                    <CFormInput
+                      type="number"
+                      min="1"
+                      max="10"
+                      value={String(draft.max_concurrency)}
+                      onChange={(e) => set('max_concurrency', parseInt(e.target.value) || 1)}
+                    />
+                  </CCol>
+                </CRow>
 
-            <CRow className="mb-3">
-              <CCol md={4}>
-                <CFormSwitch
-                  label="Queue Paused"
-                  checked={draft.queue_paused}
-                  onChange={(e) => set('queue_paused', e.target.checked)}
-                />
-              </CCol>
-              <CCol md={4}>
-                <CFormSwitch
-                  label="Auto-enqueue on create"
-                  checked={draft.auto_enqueue}
-                  onChange={(e) => set('auto_enqueue', e.target.checked)}
-                />
-              </CCol>
-              <CCol md={4}>
-                <CFormSwitch
-                  label="Notifications enabled"
-                  checked={draft.notifications_enabled}
-                  onChange={(e) => set('notifications_enabled', e.target.checked)}
-                />
-              </CCol>
-            </CRow>
+                <CRow className="mb-3">
+                  <CCol md={4}>
+                    <CFormSwitch
+                      label="Queue Paused"
+                      checked={draft.queue_paused}
+                      onChange={(e) => set('queue_paused', e.target.checked)}
+                    />
+                  </CCol>
+                  <CCol md={4}>
+                    <CFormSwitch
+                      label="Auto-enqueue on create"
+                      checked={draft.auto_enqueue}
+                      onChange={(e) => set('auto_enqueue', e.target.checked)}
+                    />
+                  </CCol>
+                  <CCol md={4}>
+                    <CFormSwitch
+                      label="Notifications enabled"
+                      checked={draft.notifications_enabled}
+                      onChange={(e) => set('notifications_enabled', e.target.checked)}
+                    />
+                  </CCol>
+                </CRow>
+              </div>
 
-            {/* System LLM — used for Fill Task and other non-agent API calls */}
-            <hr className="my-3" />
-            <CFormLabel className="fw-semibold">
-              System LLM{' '}
-              <small className="fw-normal text-body-secondary">
-                — used by Fill Task and other non-agent features
-              </small>
-            </CFormLabel>
-            <CRow className="mb-3">
-              <CCol md={3}>
-                <CFormLabel className="mb-1">Vendor</CFormLabel>
-                <CFormSelect
-                  value={draft.system_llm_vendor}
-                  onChange={(e) => handleVendorChange(e.target.value as AgentVendor)}
-                >
-                  {vendorOptions(agentRegistry, draft.system_llm_vendor).map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-                </CFormSelect>
-              </CCol>
-              <CCol md={6}>
-                <CFormLabel className="mb-1">Model</CFormLabel>
-                <ModelCombobox
-                  vendor={draft.system_llm_vendor}
-                  value={draft.system_llm_model}
-                  onChange={(model) => set('system_llm_model', model)}
-                />
-              </CCol>
-              <CCol md={3}>
-                <CFormLabel className="mb-1">Billing</CFormLabel>
-                <CFormSelect
-                  value={draft.system_llm_mode}
-                  onChange={(e) => set('system_llm_mode', e.target.value as ClaudeMode)}
-                >
-                  <option value="max">Max (subscription)</option>
-                  <option value="api">API Platform</option>
-                </CFormSelect>
-              </CCol>
-            </CRow>
+              <div hidden={formSection !== 'llm'}>
+                <p className="small text-body-secondary">
+                  Used by Fill Task and other non-agent features.
+                </p>
+                <CRow className="mb-3">
+                  <CCol md={3}>
+                    <CFormLabel className="mb-1">Vendor</CFormLabel>
+                    <CFormSelect
+                      value={draft.system_llm_vendor}
+                      onChange={(e) => handleVendorChange(e.target.value as AgentVendor)}
+                    >
+                      {vendorOptions(agentRegistry, draft.system_llm_vendor).map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </CFormSelect>
+                  </CCol>
+                  <CCol md={6}>
+                    <CFormLabel className="mb-1">Model</CFormLabel>
+                    <ModelCombobox
+                      vendor={draft.system_llm_vendor}
+                      value={draft.system_llm_model}
+                      onChange={(model) => set('system_llm_model', model)}
+                    />
+                  </CCol>
+                  <CCol md={3}>
+                    <CFormLabel className="mb-1">Billing</CFormLabel>
+                    <CFormSelect
+                      value={draft.system_llm_mode}
+                      onChange={(e) => set('system_llm_mode', e.target.value as ClaudeMode)}
+                    >
+                      <option value="max">Max (subscription)</option>
+                      <option value="api">API Platform</option>
+                    </CFormSelect>
+                  </CCol>
+                </CRow>
+              </div>
 
-            {/* Memory & Reality Gate. All values 0 / off = disabled. */}
-            <hr className="my-3" />
-            <CFormLabel className="fw-semibold">
-              Memory &amp; Reality Gate{' '}
-              <small className="fw-normal text-body-secondary">
-                — 0 / off keeps prior behaviour.
-              </small>
-            </CFormLabel>
-            <CRow className="mb-3">
-              <CCol md={3}>
-                <CFormLabel className="mb-1">Abstain threshold</CFormLabel>
-                <CFormInput
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={String(draft.reality_abstain_threshold)}
-                  onChange={(e) => set('reality_abstain_threshold', parseInt(e.target.value) || 0)}
-                />
-                <small className="text-body-secondary">Block tasks scoring below this (0–100). 0 = off.</small>
-              </CCol>
-              <CCol md={3}>
-                <CFormLabel className="mb-1">Decay half-life (days)</CFormLabel>
-                <CFormInput
-                  type="number"
-                  min="0"
-                  value={String(draft.memory_decay_half_life_days)}
-                  onChange={(e) => set('memory_decay_half_life_days', parseInt(e.target.value) || 0)}
-                />
-                <small className="text-body-secondary">Recency weighting in recall. 0 = off (try 90).</small>
-              </CCol>
-              <CCol md={3}>
-                <CFormLabel className="mb-1">Archive after (days)</CFormLabel>
-                <CFormInput
-                  type="number"
-                  min="0"
-                  value={String(draft.memory_archive_days)}
-                  onChange={(e) => set('memory_archive_days', parseInt(e.target.value) || 0)}
-                />
-                <small className="text-body-secondary">Archive never-recalled memories. 0 = off (try 180).</small>
-              </CCol>
-              <CCol md={3} className="d-flex align-items-end">
-                <CFormSwitch
-                  label="Iterative recall"
-                  checked={draft.memory_iterative_recall}
-                  onChange={(e) => set('memory_iterative_recall', e.target.checked)}
-                />
-              </CCol>
-              <CCol md={3} className="d-flex flex-column justify-content-end">
-                <CFormSwitch
-                  label="Auto-index corpus on success"
-                  checked={draft.corpus_auto_index}
-                  onChange={(e) => set('corpus_auto_index', e.target.checked)}
-                />
-                <small className="text-body-secondary">Refresh code/doc search index after each task. On by default.</small>
-              </CCol>
-            </CRow>
+              <div hidden={formSection !== 'memory'}>
+                <p className="small text-body-secondary">
+                  0 / off keeps prior behaviour.
+                </p>
+                <CRow className="mb-3">
+                  <CCol md={3}>
+                    <CFormLabel className="mb-1">Abstain threshold</CFormLabel>
+                    <CFormInput
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={String(draft.reality_abstain_threshold)}
+                      onChange={(e) => set('reality_abstain_threshold', parseInt(e.target.value) || 0)}
+                    />
+                    <small className="text-body-secondary">Block tasks scoring below this (0–100). 0 = off.</small>
+                  </CCol>
+                  <CCol md={3}>
+                    <CFormLabel className="mb-1">Decay half-life (days)</CFormLabel>
+                    <CFormInput
+                      type="number"
+                      min="0"
+                      value={String(draft.memory_decay_half_life_days)}
+                      onChange={(e) => set('memory_decay_half_life_days', parseInt(e.target.value) || 0)}
+                    />
+                    <small className="text-body-secondary">Recency weighting in recall. 0 = off (try 90).</small>
+                  </CCol>
+                  <CCol md={3}>
+                    <CFormLabel className="mb-1">Archive after (days)</CFormLabel>
+                    <CFormInput
+                      type="number"
+                      min="0"
+                      value={String(draft.memory_archive_days)}
+                      onChange={(e) => set('memory_archive_days', parseInt(e.target.value) || 0)}
+                    />
+                    <small className="text-body-secondary">Archive never-recalled memories. 0 = off (try 180).</small>
+                  </CCol>
+                  <CCol md={3} className="d-flex align-items-end">
+                    <CFormSwitch
+                      label="Iterative recall"
+                      checked={draft.memory_iterative_recall}
+                      onChange={(e) => set('memory_iterative_recall', e.target.checked)}
+                    />
+                  </CCol>
+                  <CCol md={3} className="d-flex flex-column justify-content-end">
+                    <CFormSwitch
+                      label="Auto-index corpus on success"
+                      checked={draft.corpus_auto_index}
+                      onChange={(e) => set('corpus_auto_index', e.target.checked)}
+                    />
+                    <small className="text-body-secondary">Refresh code/doc search index after each task. On by default.</small>
+                  </CCol>
+                </CRow>
+              </div>
 
-            <CButton
-              type="submit"
-              color="primary"
-              disabled={saving}
-            >
-              {saving ? 'Saving…' : 'Save Settings'}
-            </CButton>
-          </CForm>
-        </CCardBody>
-      </CCard>
+              <CButton
+                type="submit"
+                color="primary"
+                disabled={saving}
+              >
+                {saving ? 'Saving…' : 'Save Settings'}
+              </CButton>
+            </CForm>
+          </CCardBody>
+        </CCard>
+      </div>
 
-      <ConfluenceSettingsCard />
+      <div hidden={section !== 'confluence'}>
+        <ConfluenceSettingsCard />
+      </div>
     </>
   );
 }

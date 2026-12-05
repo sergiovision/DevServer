@@ -1,4 +1,4 @@
-import { SessionsView } from '@/components/SessionsView';
+import { SessionsView } from '@/components/sessions/SessionsView';
 
 export const dynamic = 'force-dynamic';
 

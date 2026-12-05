@@ -2,9 +2,7 @@ import Link from 'next/link';
 import { query } from '@/lib/db';
 import { tryDbPage } from '@/lib/db-page';
 import type { Settings } from '@/lib/types';
-import { SettingsForm } from '@/components/SettingsForm';
-import { EnvSettingsForm } from '@/components/EnvSettingsForm';
-import { DatabaseSettingsCard } from '@/components/DatabaseConfigFields';
+import { SettingsShell } from '@/components/SettingsShell';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +26,7 @@ export default async function SettingsPage() {
 
   return (
     <>
-      <div className="d-flex justify-content-between align-items-center mb-4">
+      <div className="d-flex justify-content-between align-items-center mb-3">
         <h2 className="mb-0">Settings</h2>
         {/* The wizard is only auto-shown until the setup cookie is set, so on
             a fresh install reached through a different browser — or after
@@ -44,9 +42,9 @@ export default async function SettingsPage() {
           </Link>
         </div>
       </div>
-      <SettingsForm settings={r.data} />
-      <DatabaseSettingsCard deployMode={deployMode} />
-      <EnvSettingsForm />
+      {/* force-dynamic, so the shell's useSearchParams needs no Suspense
+          boundary: there is no static prerender for it to bail out of. */}
+      <SettingsShell settings={r.data} deployMode={deployMode} />
     </>
   );
 }

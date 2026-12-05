@@ -33,11 +33,23 @@
   transform: scale(1.02);
 }
 
+/* Machine label under the logo: small, quiet, never wider than the rail. */
+.sidebar-host-name {
+  margin-top: 0.4rem;
+  font-size: 0.72rem;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Custom responsive sidebar (replaces CoreUI CSidebar which was broken on mobile) */
 .app-sidebar {
   display: flex;
   flex-direction: column;
-  width: 200px;
+  width: var(--app-sidebar-width-expanded);
   flex-shrink: 0;
   background-color: var(--cui-body-bg);
   color: var(--cui-body-color);
@@ -50,16 +62,39 @@
 }
 
 /* Icons-only rail. Desktop only: on mobile the sidebar is an off-canvas
-   drawer, where a 56px rail would be pointless — so every rule here is
+   drawer, where a 48px rail would be pointless — so every rule here is
    scoped to the wide viewport and the drawer keeps its labels. */
 @media (min-width: 768px) {
   .app-sidebar.collapsed {
-    width: 56px;
+    width: var(--app-sidebar-width-collapsed);
   }
 
-  .app-sidebar.collapsed .app-sidebar-nav-title,
   .app-sidebar.collapsed .app-sidebar-nav-label {
     display: none;
+  }
+
+  /* A group title becomes a thin divider between groups. Its text is shrunk
+     rather than hidden, so it still names the group for a screen reader. */
+  .app-sidebar.collapsed .app-sidebar-nav-title {
+    font-size: 0;
+    height: 0;
+    padding: 0;
+    margin: 0.35rem 0.6rem;
+    border-top: 1px solid var(--cui-border-color);
+  }
+
+  /* The dark sidebar's border colour is ~1.3:1 against it: brighten it. */
+  [data-coreui-theme="dark"] .app-sidebar.collapsed .app-sidebar-nav-title {
+    border-top-color: rgba(255, 255, 255, 0.14);
+  }
+
+  .app-sidebar.collapsed .app-sidebar-nav-group:first-child .app-sidebar-nav-title {
+    border-top: 0;
+    margin: 0;
+  }
+
+  .app-sidebar.collapsed .app-sidebar-nav-group + .app-sidebar-nav-group {
+    margin-top: 0;
   }
 
   .app-sidebar.collapsed .app-sidebar-header {
@@ -74,15 +109,22 @@
   .app-sidebar.collapsed .app-sidebar-nav-link {
     justify-content: center;
     gap: 0;
-    padding: 0.6rem 0;
-    /* The 3px active marker would push the icon off-centre. */
-    border-left-width: 0;
-    border-right: 3px solid transparent;
+    padding: 0.35rem 0;
+    border-left: 2px solid transparent;
+    border-right: 2px solid transparent;
     position: relative;
   }
 
   .app-sidebar.collapsed .app-sidebar-nav-link.active {
-    border-right-color: var(--cui-primary);
+    border-left-color: var(--cui-primary);
+  }
+
+  /* Same treatment the nav links get: centre the icon, drop the label. The
+     chevron flips direction, so the button still reads as "widen this". */
+  .app-sidebar.collapsed .app-sidebar-collapse-btn {
+    justify-content: center;
+    gap: 0;
+    padding: 0;
   }
 
   /* The "needs you" count has no room beside the icon — pin it to the
@@ -99,7 +141,7 @@
 }
 
 .app-sidebar-header {
-  min-height: 4rem;
+  min-height: var(--app-header-height);
   flex-shrink: 0;
 }
 
@@ -110,12 +152,16 @@
 }
 
 .app-sidebar-nav-title {
-  padding: 0.75rem 1rem 0.5rem;
-  font-size: 0.75rem;
+  padding: 4px 10px;
+  font-size: 0.68rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--cui-secondary-color);
+}
+
+.app-sidebar-nav-group + .app-sidebar-nav-group {
+  margin-top: 0.4rem;
 }
 
 .app-sidebar-nav-list {
@@ -132,10 +178,11 @@
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.6rem 1rem;
+  padding: 0.35rem 0.65rem;
+  font-size: 0.8125rem;
   color: var(--cui-body-color);
   text-decoration: none;
-  border-left: 3px solid transparent;
+  border-left: 2px solid transparent;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
@@ -160,6 +207,30 @@
 .app-sidebar-footer {
   height: 3rem;
   flex-shrink: 0;
+}
+
+/* Rail width toggle, pinned in the footer. Styled off the nav links so it
+   reads as part of the sidebar rather than a stray button, and so the
+   `.collapsed` rules that centre an icon and hide its label apply to it too. */
+.app-sidebar-collapse-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  height: 100%;
+  padding: 0 1rem;
+  border: 0;
+  background: none;
+  color: var(--cui-body-color);
+  opacity: 0.7;
+  font-size: 0.875rem;
+  cursor: pointer;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+.app-sidebar-collapse-btn:hover {
+  opacity: 1;
+  background-color: rgba(var(--cui-emphasis-color-rgb), 0.05);
 }
 
 .app-sidebar-backdrop {
@@ -276,30 +347,38 @@ h2 {
 /* ─── Ask Agent panel ──────────────────────────────────────────────────────
    Layering: sidebar 1030, its backdrop 1029, the notification bar 9999. The
    drawer sits above the sidebar but below notifications, and the FAB is lifted
-   clear of the notification bar so an error toast never covers it. */
+   clear of the notification bar so an error toast never covers it.
+
+   The FAB sits bottom-LEFT, just past the sidebar. Bottom-right put it exactly
+   where a page's own primary action lands — on the Sessions page it covered
+   the transcript composer's Send/Stop buttons — and every page that grows a
+   footer control would collide with it in turn. The left gutter has no such
+   claimants, and it also means the button no longer has to dodge the drawer
+   when the drawer opens. `--app-sidebar-width` is set by AppShell, which is
+   the only place that knows whether the rail is collapsed. */
 
 .ask-agent-fab {
   position: fixed;
-  right: 1.5rem;
+  left: calc(var(--app-sidebar-width, 0px) + 1.5rem);
   bottom: 4.25rem;
   z-index: 1036;
-  width: 3.25rem;
-  height: 3.25rem;
+  width: 38px;
+  height: 38px;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  transition: transform 0.15s ease, opacity 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease, left 0.2s ease;
 }
 
 .ask-agent-fab:hover {
   transform: translateY(-2px);
 }
 
-/* With the drawer open the button moves clear of it and acts as the toggle. */
+/* Dimmed while the drawer is open, where it acts as the close toggle. It does
+   not move: the drawer is on the opposite edge. */
 .ask-agent-fab.is-open {
   opacity: 0.85;
-  right: calc(var(--ask-agent-width, 440px) + 1.5rem);
 }
 
 /* The drawer insets the page instead of covering it — otherwise it sits on top
@@ -307,20 +386,23 @@ h2 {
    clicked. Padding goes on .app-shell so the sticky header shifts too; the
    sidebar is position:fixed on the left and is unaffected. */
 body.ask-agent-open .app-shell {
-  padding-right: var(--ask-agent-width, 440px);
+  padding-right: var(--ask-agent-width, 400px);
 }
 
-/* Without this the padding above does nothing: a flex item defaults to
-   min-width:auto, so a wide table (the Repos and Tasks grids) floors the
-   wrapper at its min-content width and it overflows the padded box straight
-   back under the drawer. */
-body.ask-agent-open .app-shell > .wrapper {
+/* The content column is the viewport minus the sidebar, never wider. A flex
+   item defaults to min-width:auto, so anything unbreakable inside it — a wide
+   table (the Repos and Tasks grids), or the Sessions page's nowrap tool
+   summaries, cwd path and session id — floored the wrapper at its min-content
+   width: the page grew a horizontal scrollbar and the right-hand controls
+   (copy session id, delete, Send/Stop) sat off-screen. With the Ask Agent
+   drawer open the same flooring overflowed the padded box straight back under
+   the drawer. Unconditional, so both cases are one rule. */
+.app-shell > .wrapper {
   min-width: 0;
 }
 
-.app-shell,
-.ask-agent-fab {
-  transition: padding-right 0.18s ease, right 0.18s ease;
+.app-shell {
+  transition: padding-right 0.18s ease;
 }
 
 .ask-agent-panel {
@@ -331,12 +413,21 @@ body.ask-agent-open .app-shell > .wrapper {
   z-index: 1035;
   background: var(--cui-body-bg);
   border-left: 1px solid var(--cui-border-color);
-  box-shadow: -0.5rem 0 1.5rem rgba(0, 0, 0, 0.12);
+  box-shadow: -1px 0 3px rgba(0, 0, 0, 0.08);
   animation: ask-agent-slide-in 0.18s ease-out;
 }
 
 /* No backdrop by design — the operator keeps reading the page they are asking
    about. On a phone there is no room for that, so it goes full width. */
+@media (max-width: 767.98px) {
+  .ask-agent-fab {
+    left: 1rem;
+    bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+    width: 3rem;
+    height: 3rem;
+  }
+}
+
 @media (max-width: 575.98px) {
   .ask-agent-panel {
     width: 100vw !important;
@@ -377,7 +468,317 @@ body.ask-agent-open .app-shell > .wrapper {
   margin-bottom: 0.5rem;
 }
 
+/* ```mermaid fences (MermaidBlock). The diagram keeps its natural size and
+   scrolls sideways when wider than the pane. */
+.assistant-md .md-mermaid-svg {
+  overflow-x: auto;
+  padding: 8px;
+  border: 1px solid var(--cui-border-color);
+  border-radius: 4px;
+}
+
+.assistant-md .md-mermaid-svg svg {
+  display: block;
+  margin: 0 auto;
+  height: auto;
+}
+
+.assistant-md .md-mermaid-bar {
+  font-size: 0.7rem;
+  margin-top: 2px;
+}
+
+.assistant-md .md-mermaid-error {
+  font-size: 0.75rem;
+  color: var(--cui-danger);
+}
+
+/* Pipe tables (AskAgentMarkdown). A wide table scrolls inside its own box
+   instead of stretching the pane; cells wrap at a readable measure. */
+.assistant-md .md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.assistant-md .md-table {
+  border-collapse: collapse;
+  font-size: 0.85em;
+  line-height: 1.4;
+}
+
+.assistant-md .md-table th,
+.assistant-md .md-table td {
+  border: 1px solid var(--cui-border-color);
+  padding: 4px 8px;
+  vertical-align: top;
+  text-align: left;
+  min-width: 6em;
+  max-width: 32em;
+  overflow-wrap: anywhere;
+}
+
+.assistant-md .md-table th {
+  background: var(--cui-tertiary-bg);
+  font-weight: 600;
+}
+
+.assistant-md .md-table tbody tr:nth-child(even) td {
+  background: rgba(127, 127, 127, 0.06);
+}
+
+/* The notification bar (NotificationProvider). Fixed to the bottom edge,
+   above everything — but when the Ask Agent drawer is open it stops at the
+   drawer's left edge: a sticky database banner never auto-dismisses, and a
+   full-width bar sat on top of the drawer's input box, which is exactly the
+   box the banner's own "Ask Agent to fix" button had just put the operator
+   in. On a phone the drawer is the whole screen, so the bar drops beneath it
+   instead. */
+.notif-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 9999;
+  transition: right 0.18s ease;
+}
+
+body.ask-agent-open .notif-bar {
+  right: var(--ask-agent-width, 400px);
+}
+
+@media (max-width: 575.98px) {
+  body.ask-agent-open .notif-bar {
+    right: 0;
+    z-index: 1030;
+  }
+}
+
 @keyframes ask-agent-slide-in {
   from { transform: translateX(1.5rem); opacity: 0; }
   to   { transform: translateX(0);      opacity: 1; }
 }
+
+/* The split handle (components/SplitHandle.tsx): a 1px rule with an invisible
+   touch-friendly grab area. Supports both vertical (col-resize) and horizontal
+   (row-resize) orientations with expanded touch targets for mobile. */
+.split-handle {
+  position: relative;
+  width: 6px;
+  margin: 0;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+  z-index: 2;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.split-handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: var(--cui-border-color);
+  transition: background-color 0.12s ease, width 0.12s ease, left 0.12s ease;
+  pointer-events: none;
+}
+
+/* Expanded invisible touch hit zone for mobile */
+.split-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -8px;
+  right: -8px;
+}
+
+.split-handle:hover::before,
+.split-handle:focus-visible::before,
+.split-handle.is-active::before {
+  left: 2px;
+  width: 2px;
+  background: var(--cui-primary);
+}
+
+/* Horizontal split handle (when panes stack vertically on mobile) */
+.split-handle.horizontal,
+.split-handle-horizontal {
+  width: 100%;
+  height: 14px;
+  margin: -4px 0;
+  cursor: row-resize;
+}
+
+.split-handle.horizontal::before,
+.split-handle-horizontal::before {
+  top: 6px;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: 2px;
+}
+
+.split-handle.horizontal::after,
+.split-handle-horizontal::after {
+  top: -8px;
+  bottom: -8px;
+  left: 0;
+  right: 0;
+}
+
+.split-handle.horizontal:hover::before,
+.split-handle.horizontal:focus-visible::before,
+.split-handle.horizontal.is-active::before,
+.split-handle-horizontal:hover::before,
+.split-handle-horizontal:focus-visible::before,
+.split-handle-horizontal.is-active::before {
+  top: 5px;
+  left: 0;
+  height: 4px;
+  width: 100%;
+  background: var(--cui-primary);
+}
+
+/* Sessions split handle touch enhancements */
+.sessions-split-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -8px;
+  right: -8px;
+}
+
+/* Ideas/Backlog: the tree pane is only width-constrained once the two panes
+   sit side by side. Below `md` they stack, the handle can resize height,
+   and an inline pixel width does not squeeze the tree into a column it cannot use. */
+.idea-split-tree {
+  width: 100%;
+  height: var(--idea-tree-height, 320px);
+}
+@media (min-width: 768px) {
+  .idea-split-tree {
+    flex-shrink: 0;
+    width: var(--idea-tree-width);
+    height: auto;
+  }
+}
+
+/* ─── Mobile Responsiveness, Sizing & Positioning ──────────────────────── */
+
+/* Mobile view table sizing & padding */
+@media (max-width: 767.98px) {
+  .table {
+    font-size: 0.8125rem;
+  }
+  .table td, .table th {
+    padding: 0.45rem 0.5rem;
+    vertical-align: middle;
+  }
+  .btn-group-sm > .btn, .btn-sm {
+    padding: 0.25rem 0.5rem;
+    font-size: 0.75rem;
+  }
+  .card-body {
+    padding: 0.75rem;
+  }
+  .card-header {
+    padding: 0.6rem 0.75rem;
+  }
+  /* Mobile padding reduction for main container */
+  .app-body-container {
+    padding: 6px 8px !important;
+  }
+}
+
+/* Mobile modal dialog full-width adaptation */
+@media (max-width: 575.98px) {
+  .modal-dialog {
+    margin: 0.5rem auto;
+    max-width: calc(100% - 1rem);
+  }
+  .modal-content {
+    border-radius: 0.5rem;
+  }
+  .modal-header, .modal-footer {
+    padding: 0.65rem 0.85rem;
+  }
+  .modal-body {
+    padding: 0.85rem;
+  }
+}
+
+/* Keep the diagram inside the visible viewport, including mobile browser chrome.
+   Only the canvas scrolls; its header and module counts remain reachable. */
+.repo-diagram-modal .modal-dialog {
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+}
+.repo-diagram-modal .modal-content {
+  height: 100%;
+  overflow: hidden;
+  border-radius: 0;
+}
+.repo-diagram-modal .modal-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.repo-diagram-modal .modal-body {
+  min-height: 0;
+  overflow: hidden;
+}
+.repo-diagram-viewport {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--app-surface);
+}
+.repo-diagram-canvas {
+  width: max-content;
+  min-width: 100%;
+  padding: 1rem;
+}
+.repo-diagram-canvas > svg {
+  display: block;
+  margin-inline: auto;
+  max-width: none;
+  width: var(--repo-diagram-width);
+  height: var(--repo-diagram-height);
+}
+
+/* Mobile touch target minimum heights */
+@media (pointer: coarse) {
+  .btn, .nav-link, .form-check-input {
+    min-height: 38px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .btn-sm {
+    min-height: 32px;
+  }
+  .app-sidebar-nav-link {
+    min-height: 44px;
+  }
+}
+
+/* Pipeline Board responsive horizontal scroll snapping */
+.pipeline-board-container {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x proximity;
+  padding-bottom: 0.5rem;
+}
+
+.pipeline-lane {
+  scroll-snap-align: start;
+}
+

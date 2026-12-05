@@ -1,0 +1,1142 @@
+/* ==========================================================================
+   Snow Leopard Aqua skin — the dashboard's one look, light and dark.
+
+   Loaded after globals.css and cockpit.css (app/layout.tsx). The tokens below
+   key off the `data-coreui-theme` attribute ThemeProvider sets on <html>, so
+   theme switching needs no extra code. Traffic-light and scrollbar art lives
+   under public/snowleopard/.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Design Tokens & Theme Variables
+   -------------------------------------------------------------------------- */
+:root, [data-coreui-theme="light"] {
+  /* Window & Sheet Tokens */
+  --sl-window-bg: #f5f5f7;
+  --sl-window-header-bg: linear-gradient(to bottom, #f2f2f2 0%, #ebebeb 46%, #d8d8d8 50%, #c5c5c5 100%);
+  --sl-window-header-border: #9b9b9b;
+  --sl-window-header-text: #202020;
+  --sl-window-header-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --sl-window-header-text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
+  --sl-window-border: rgba(0, 0, 0, 0.35);
+  --sl-window-radius: 9px;
+  --sl-window-shadow: 0 22px 60px rgba(0, 0, 0, 0.38), 0 6px 18px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --sl-window-footer-bg: linear-gradient(to bottom, #f3f3f3 0%, #e2e2e2 100%);
+  --sl-window-footer-border: #cecece;
+
+  /* Card / Utility Window Tokens */
+  --sl-card-header-bg: linear-gradient(to bottom, #f7f7f7 0%, #ececec 46%, #dfdfdf 50%, #cfcfcf 100%);
+  --sl-card-header-border: #b8b8b8;
+  --sl-card-header-text: #222222;
+  --sl-card-border: rgba(0, 0, 0, 0.18);
+  --sl-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+
+  /* Aqua Liquid Glass Buttons (Light Mode) */
+  --sl-btn-primary-bg: linear-gradient(to bottom, #56a2f8 0%, #2880f5 46%, #146df2 50%, #0c57ce 100%);
+  --sl-btn-primary-hover-bg: linear-gradient(to bottom, #6bb0fb 0%, #3d91f8 46%, #227bf6 50%, #1566db 100%);
+  --sl-btn-primary-active-bg: linear-gradient(to bottom, #0c57ce 0%, #146df2 50%, #2880f5 100%);
+  --sl-btn-primary-border: #0947aa;
+  --sl-btn-primary-text: #ffffff;
+  --sl-btn-primary-text-shadow: 0 -1px 1px rgba(0, 20, 60, 0.65);
+  --sl-btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 0 1px rgba(255, 255, 255, 0.2), 0 1px 3px rgba(0, 0, 0, 0.2);
+
+  --sl-btn-secondary-bg: linear-gradient(to bottom, #ffffff 0%, #f4f4f4 46%, #e2e2e2 50%, #d2d2d2 100%);
+  --sl-btn-secondary-hover-bg: linear-gradient(to bottom, #ffffff 0%, #f9f9f9 46%, #ebebeb 50%, #dcdcdc 100%);
+  --sl-btn-secondary-active-bg: linear-gradient(to bottom, #c6c6c6 0%, #d6d6d6 50%, #e6e6e6 100%);
+  --sl-btn-secondary-border: #a4a4a4;
+  --sl-btn-secondary-text: #222222;
+  --sl-btn-secondary-text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
+  --sl-btn-secondary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(0, 0, 0, 0.12);
+
+  /* Liquid Glass Green (Emerald Gem - e.g. Quick Task, Continue) */
+  --sl-btn-success-bg: linear-gradient(to bottom, #54d85e 0%, #34c759 46%, #28a745 50%, #1e8735 100%);
+  --sl-btn-success-hover-bg: linear-gradient(to bottom, #67e470 0%, #44d468 46%, #30b54f 50%, #24993d 100%);
+  --sl-btn-success-active-bg: linear-gradient(to bottom, #1e8735 0%, #28a745 50%, #34c759 100%);
+  --sl-btn-success-border: #197a2e;
+  --sl-btn-success-text: #ffffff;
+  --sl-btn-success-text-shadow: 0 -1px 1px rgba(0, 50, 15, 0.75);
+  --sl-btn-success-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 0 1px rgba(255, 255, 255, 0.22), 0 1px 3px rgba(0, 0, 0, 0.2);
+
+  /* Liquid Glass Yellow (Topaz Gem - e.g. Restart Worker, Warning actions) */
+  --sl-btn-warning-bg: linear-gradient(to bottom, #ffcb36 0%, #ffb21c 46%, #f59e0b 50%, #d97706 100%);
+  --sl-btn-warning-hover-bg: linear-gradient(to bottom, #ffd757 0%, #ffc033 46%, #fbbf24 50%, #e88607 100%);
+  --sl-btn-warning-active-bg: linear-gradient(to bottom, #d97706 0%, #f59e0b 50%, #ffb21c 100%);
+  --sl-btn-warning-border: #b45309;
+  --sl-btn-warning-text: #ffffff;
+  --sl-btn-warning-text-shadow: 0 -1px 1px rgba(90, 40, 0, 0.8);
+  --sl-btn-warning-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.25), 0 1px 3px rgba(0, 0, 0, 0.2);
+
+  /* Liquid Glass Red (Ruby Gem - e.g. Stop, Cancel) */
+  --sl-btn-danger-bg: linear-gradient(to bottom, #ff635b 0%, #ff3b30 46%, #dc2626 50%, #b91c1c 100%);
+  --sl-btn-danger-hover-bg: linear-gradient(to bottom, #ff7872 0%, #ff5247 46%, #ef4444 50%, #c92121 100%);
+  --sl-btn-danger-active-bg: linear-gradient(to bottom, #b91c1c 0%, #dc2626 50%, #ff3b30 100%);
+  --sl-btn-danger-border: #991b1b;
+  --sl-btn-danger-text: #ffffff;
+  --sl-btn-danger-text-shadow: 0 -1px 1px rgba(60, 0, 0, 0.8);
+  --sl-btn-danger-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 0 1px rgba(255, 255, 255, 0.22), 0 1px 3px rgba(0, 0, 0, 0.2);
+
+  /* Scrollbar Tokens (Light Mode) */
+  --sl-sb-track-bg: #ececec;
+  --sl-sb-track-border: #d4d4d4;
+  --sl-sb-thumb-bg: linear-gradient(to right, #6ab3f8 0%, #b8dcfe 25%, #429af2 50%, #1f82e8 100%);
+  --sl-sb-thumb-hover-bg: linear-gradient(to right, #7bc0ff 0%, #cde5fe 25%, #56a7f8 50%, #2b8ff5 100%);
+  --sl-sb-thumb-active-bg: linear-gradient(to right, #1f82e8 0%, #429af2 50%, #6ab3f8 100%);
+  --sl-sb-thumb-border: rgba(18, 98, 190, 0.45);
+  --sl-sb-thumb-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 0 rgba(0, 0, 0, 0.2), 0 1px 2px rgba(0, 0, 0, 0.16);
+
+  /* Traffic Lights Assets (Light Mode) */
+  --sl-gem-close: url('/snowleopard/controls/close-orb.svg');
+  --sl-gem-close-hover: url('/snowleopard/controls/close-hover.svg');
+  --sl-gem-close-active: url('/snowleopard/controls/close-active.svg');
+  --sl-gem-min: url('/snowleopard/controls/minimize-orb.svg');
+  --sl-gem-min-hover: url('/snowleopard/controls/minimize-hover.svg');
+  --sl-gem-zoom: url('/snowleopard/controls/zoom-orb.svg');
+  --sl-gem-zoom-hover: url('/snowleopard/controls/zoom-hover.svg');
+
+  /* Scrollbar Stepper Buttons (Light Mode) */
+  --sl-sb-btn-up: url('/snowleopard/scrollbar/button-up.png');
+  --sl-sb-btn-up-active: url('/snowleopard/scrollbar/button-up-active.png');
+  --sl-sb-btn-down: url('/snowleopard/scrollbar/button-down.png');
+  --sl-sb-btn-down-active: url('/snowleopard/scrollbar/button-down-active.png');
+  --sl-sb-btn-left: url('/snowleopard/scrollbar/button-left.png');
+  --sl-sb-btn-left-active: url('/snowleopard/scrollbar/button-left-active.png');
+  --sl-sb-btn-right: url('/snowleopard/scrollbar/button-right.png');
+  --sl-sb-btn-right-active: url('/snowleopard/scrollbar/button-right-active.png');
+}
+
+[data-coreui-theme="dark"] {
+  /* Window & Sheet Tokens */
+  --sl-window-bg: #14161c;
+  --sl-window-header-bg: linear-gradient(to bottom, #2d3038 0%, #22252c 46%, #1b1d22 50%, #15171b 100%);
+  --sl-window-header-border: #383c46;
+  --sl-window-header-text: #f0f2f5;
+  --sl-window-header-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -2px 0 rgba(var(--cui-primary-rgb), 0.55);
+  --sl-window-header-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  --sl-window-border: rgba(255, 255, 255, 0.12);
+  --sl-window-radius: 9px;
+  --sl-window-shadow: 0 24px 70px rgba(0, 0, 0, 0.8), 0 8px 24px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --sl-window-footer-bg: linear-gradient(to bottom, #1c1e24 0%, #14161b 100%);
+  --sl-window-footer-border: #282a32;
+
+  /* Card / Utility Window Tokens */
+  --sl-card-header-bg: linear-gradient(to bottom, #262931 0%, #1e2027 46%, #191b21 50%, #14151a 100%);
+  --sl-card-header-border: #2f323c;
+  --sl-card-header-text: #e5e7eb;
+  --sl-card-border: rgba(255, 255, 255, 0.08);
+  --sl-card-shadow: 0 2px 6px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+
+  /* Aqua Liquid Glass Buttons (Dark Mode) */
+  --sl-btn-primary-text-shadow: 0 1px 0 rgba(255, 255, 255, 0.25);
+  --sl-btn-primary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 0 10px rgba(var(--cui-primary-rgb), 0.28), 0 2px 5px rgba(0, 0, 0, 0.4);
+
+  --sl-btn-secondary-bg: linear-gradient(to bottom, #2f333c 0%, #252830 46%, #1d2026 50%, #17191e 100%);
+  --sl-btn-secondary-hover-bg: linear-gradient(to bottom, #393d48 0%, #2d313a 46%, #23262d 50%, #1c1e24 100%);
+  --sl-btn-secondary-active-bg: linear-gradient(to bottom, #17191e 0%, #1d2026 50%, #252830 100%);
+  --sl-btn-secondary-border: #3d424e;
+  --sl-btn-secondary-text: #e5e7eb;
+  --sl-btn-secondary-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  --sl-btn-secondary-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 3px rgba(0, 0, 0, 0.35);
+
+  /* Liquid Glass Green (Emerald Gem - Dark Mode) */
+  --sl-btn-success-bg: linear-gradient(to bottom, #3cd058 0%, #28b846 46%, #1c9b36 50%, #137728 100%);
+  --sl-btn-success-hover-bg: linear-gradient(to bottom, #4ce068 0%, #32c852 46%, #22aa3d 50%, #18862f 100%);
+  --sl-btn-success-active-bg: linear-gradient(to bottom, #137728 0%, #1c9b36 50%, #28b846 100%);
+  --sl-btn-success-border: #137728;
+  --sl-btn-success-text: #ffffff;
+  --sl-btn-success-text-shadow: 0 -1px 1px rgba(0, 30, 10, 0.85);
+  --sl-btn-success-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), inset 0 0 0 1px rgba(255, 255, 255, 0.15), 0 0 10px rgba(52, 199, 89, 0.35), 0 2px 5px rgba(0, 0, 0, 0.4);
+
+  /* Liquid Glass Yellow (Topaz Gem - Dark Mode) */
+  --sl-btn-warning-bg: linear-gradient(to bottom, #f59e0b 0%, #d97706 46%, #b45309 50%, #8c3e03 100%);
+  --sl-btn-warning-hover-bg: linear-gradient(to bottom, #fbbf24 0%, #e6850a 46%, #c55d09 50%, #9e4604 100%);
+  --sl-btn-warning-active-bg: linear-gradient(to bottom, #8c3e03 0%, #b45309 50%, #d97706 100%);
+  --sl-btn-warning-border: #8c3e03;
+  --sl-btn-warning-text: #ffffff;
+  --sl-btn-warning-text-shadow: 0 -1px 1px rgba(60, 20, 0, 0.9);
+  --sl-btn-warning-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), inset 0 0 0 1px rgba(255, 255, 255, 0.15), 0 0 10px rgba(245, 158, 11, 0.35), 0 2px 5px rgba(0, 0, 0, 0.4);
+
+  /* Liquid Glass Red (Ruby Gem - Dark Mode) */
+  --sl-btn-danger-bg: linear-gradient(to bottom, #ef4444 0%, #dc2626 46%, #b91c1c 50%, #881313 100%);
+  --sl-btn-danger-hover-bg: linear-gradient(to bottom, #f87171 0%, #e53935 46%, #c62828 50%, #991b1b 100%);
+  --sl-btn-danger-active-bg: linear-gradient(to bottom, #881313 0%, #b91c1c 50%, #dc2626 100%);
+  --sl-btn-danger-border: #881313;
+  --sl-btn-danger-text: #ffffff;
+  --sl-btn-danger-text-shadow: 0 -1px 1px rgba(50, 0, 0, 0.9);
+  --sl-btn-danger-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), inset 0 0 0 1px rgba(255, 255, 255, 0.15), 0 0 10px rgba(239, 68, 68, 0.38), 0 2px 5px rgba(0, 0, 0, 0.4);
+
+  /* Scrollbar Tokens (Dark Mode) */
+  --sl-sb-track-bg: #121418;
+  --sl-sb-track-border: #1e2129;
+  --sl-sb-thumb-bg: linear-gradient(to right, #38465a 0%, #586b86 25%, #2d3848 50%, #202835 100%);
+  --sl-sb-thumb-hover-bg: linear-gradient(to right, #44546c 0%, #697e9d 25%, #364457 50%, #273242 100%);
+  --sl-sb-thumb-active-bg: linear-gradient(to right, #202835 0%, #2d3848 50%, #38465a 100%);
+  --sl-sb-thumb-border: rgba(var(--cui-primary-rgb), 0.35);
+  --sl-sb-thumb-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 0 8px rgba(var(--cui-primary-rgb), 0.18);
+
+  /* Traffic Lights Assets (Dark Mode - high vibrance glow) */
+  --sl-gem-close: url('/snowleopard/controls/close-orb.svg');
+  --sl-gem-close-hover: url('/snowleopard/controls/close-hover.svg');
+  --sl-gem-close-active: url('/snowleopard/controls/close-active.svg');
+  --sl-gem-min: url('/snowleopard/controls/minimize-orb.svg');
+  --sl-gem-min-hover: url('/snowleopard/controls/minimize-hover.svg');
+  --sl-gem-zoom: url('/snowleopard/controls/zoom-orb.svg');
+  --sl-gem-zoom-hover: url('/snowleopard/controls/zoom-hover.svg');
+
+  /* Scrollbar Stepper Buttons (Dark Mode) */
+  --sl-sb-btn-up: url('/snowleopard/scrollbar/dark/button-up.svg');
+  --sl-sb-btn-up-active: url('/snowleopard/scrollbar/dark/button-up-active.svg');
+  --sl-sb-btn-down: url('/snowleopard/scrollbar/dark/button-down.svg');
+  --sl-sb-btn-down-active: url('/snowleopard/scrollbar/dark/button-down-active.svg');
+  --sl-sb-btn-left: url('/snowleopard/scrollbar/dark/button-left.svg');
+  --sl-sb-btn-left-active: url('/snowleopard/scrollbar/dark/button-left-active.svg');
+  --sl-sb-btn-right: url('/snowleopard/scrollbar/dark/button-right.svg');
+  --sl-sb-btn-right-active: url('/snowleopard/scrollbar/dark/button-right-active.svg');
+}
+
+/* Primary gel in dark mode, built from the accent tokens in cockpit.css. */
+[data-coreui-theme="dark"] {
+  --sl-btn-primary-bg: linear-gradient(to bottom, color-mix(in srgb, var(--cui-primary) 78%, #fff) 0%, color-mix(in srgb, var(--cui-primary) 92%, #fff) 46%, var(--cui-primary) 50%, color-mix(in srgb, var(--cui-primary) 84%, #000) 100%);
+  --sl-btn-primary-hover-bg: linear-gradient(to bottom, color-mix(in srgb, var(--cui-primary-hover) 78%, #fff) 0%, color-mix(in srgb, var(--cui-primary-hover) 92%, #fff) 46%, var(--cui-primary-hover) 50%, color-mix(in srgb, var(--cui-primary-hover) 84%, #000) 100%);
+  --sl-btn-primary-active-bg: linear-gradient(to bottom, color-mix(in srgb, var(--cui-primary) 84%, #000) 0%, var(--cui-primary) 50%, color-mix(in srgb, var(--cui-primary) 92%, #fff) 100%);
+  --sl-btn-primary-border: color-mix(in srgb, var(--cui-primary) 70%, #000);
+  --sl-btn-primary-text: var(--app-primary-ink);
+}
+
+/* --------------------------------------------------------------------------
+   2. The Iconic "X" Close Button (Aqua Liquid Glass)
+   -------------------------------------------------------------------------- */
+.btn-close,
+.mac-btn-close {
+  box-sizing: border-box !important;
+  width: 14px !important;
+  height: 14px !important;
+  min-width: 14px !important;
+  min-height: 14px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 50% !important;
+  border: 1px solid rgba(175, 20, 15, 0.85) !important;
+  background-color: transparent !important;
+  background-image: var(--sl-gem-close) !important;
+  background-repeat: no-repeat !important;
+  background-position: center !important;
+  background-size: contain !important;
+  opacity: 1 !important;
+  cursor: pointer !important;
+  outline: none !important;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.85), 0 1px 2px rgba(0, 0, 0, 0.28) !important;
+  transition: transform 0.12s ease, filter 0.15s ease, background-image 0.1s ease !important;
+  filter: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  vertical-align: middle !important;
+}
+
+.btn-close:hover,
+.mac-btn-close:hover {
+  background-image: var(--sl-gem-close-hover) !important;
+  border-color: rgba(145, 12, 8, 0.95) !important;
+  transform: scale(1.08) !important;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.9), 0 0 4px rgba(255, 95, 87, 0.45) !important;
+}
+
+.btn-close:active,
+.mac-btn-close:active {
+  background-image: var(--sl-gem-close-active) !important;
+  transform: scale(0.92) !important;
+  box-shadow: inset 0 1.5px 3px rgba(0, 0, 0, 0.55), 0 1px 1px rgba(0, 0, 0, 0.2) !important;
+}
+
+.btn-close:focus-visible,
+.mac-btn-close:focus-visible {
+  box-shadow: 0 0 0 2px rgba(255, 95, 87, 0.5), inset 0 1px 1px rgba(255, 255, 255, 0.85) !important;
+}
+
+/* Dark mode adjustment for close button */
+[data-coreui-theme="dark"] .btn-close,
+[data-coreui-theme="dark"] .mac-btn-close {
+  border-color: rgba(220, 38, 38, 0.65) !important;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.6), 0 0 6px rgba(239, 68, 68, 0.4) !important;
+}
+
+[data-coreui-theme="dark"] .btn-close:hover,
+[data-coreui-theme="dark"] .mac-btn-close:hover {
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.8), 0 0 8px rgba(239, 68, 68, 0.6) !important;
+}
+
+/* Yellow "+" orb that stands to the left of a red close button (Ask Agent's
+   New conversation). The glyph appears on hover, as on the traffic lights. */
+.mac-btn-new {
+  box-sizing: border-box;
+  position: relative;
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  min-height: 14px;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(195, 120, 5, 0.85);
+  background: transparent var(--sl-gem-min) no-repeat center / contain;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.85), 0 1px 2px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.12s ease;
+  align-self: center;
+}
+.mac-btn-new::after {
+  content: '+';
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 12px/1 -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  color: rgba(110, 60, 0, 0.85);
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+.mac-btn-new:hover::after,
+.mac-btn-new:focus-visible::after {
+  opacity: 1;
+}
+.mac-btn-new:hover {
+  transform: scale(1.08);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.9), 0 0 4px rgba(255, 189, 46, 0.5);
+}
+.mac-btn-new:active {
+  transform: scale(0.92);
+}
+.mac-btn-new:focus-visible {
+  box-shadow: 0 0 0 2px rgba(255, 189, 46, 0.55), inset 0 1px 1px rgba(255, 255, 255, 0.85);
+}
+.mac-btn-new:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Reset .btn-close-white so it uses authentic Snow Leopard close button */
+.btn-close-white {
+  filter: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   3. Mac OS X Snow Leopard Traffic Lights Controls
+   -------------------------------------------------------------------------- */
+.mac-window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.mac-window-controls .mac-control {
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  min-height: 14px;
+  border-radius: 50%;
+  padding: 0;
+  margin: 0;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+
+.mac-window-controls .mac-control.mac-close {
+  border: 1px solid rgba(175, 20, 15, 0.85);
+  background-image: var(--sl-gem-close);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.85), 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+.mac-window-controls .mac-control.mac-close:hover,
+.mac-window-controls:hover .mac-control.mac-close {
+  background-image: var(--sl-gem-close-hover);
+}
+.mac-window-controls .mac-control.mac-close:active {
+  background-image: var(--sl-gem-close-active);
+  transform: scale(0.92);
+}
+
+.mac-window-controls .mac-control.mac-minimize {
+  border: 1px solid rgba(195, 120, 5, 0.85);
+  background-image: var(--sl-gem-min);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.85), 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+.mac-window-controls .mac-control.mac-minimize:hover,
+.mac-window-controls:hover .mac-control.mac-minimize {
+  background-image: var(--sl-gem-min-hover);
+}
+.mac-window-controls .mac-control.mac-minimize:active {
+  transform: scale(0.92);
+}
+
+.mac-window-controls .mac-control.mac-zoom {
+  border: 1px solid rgba(15, 130, 25, 0.85);
+  background-image: var(--sl-gem-zoom);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.85), 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+.mac-window-controls .mac-control.mac-zoom:hover,
+.mac-window-controls:hover .mac-control.mac-zoom {
+  background-image: var(--sl-gem-zoom-hover);
+}
+.mac-window-controls .mac-control.mac-zoom:active {
+  transform: scale(0.92);
+}
+
+/* --------------------------------------------------------------------------
+   4. Window Elements (Modals, Dialogs, Cards)
+   -------------------------------------------------------------------------- */
+/* Modal Windows */
+.modal-content {
+  border-radius: var(--sl-window-radius) !important;
+  border: 1px solid var(--sl-window-border) !important;
+  box-shadow: var(--sl-window-shadow) !important;
+  background-color: var(--sl-window-bg) !important;
+  overflow: hidden !important;
+}
+
+/* Modal Titlebar (Snow Leopard Brushed Metal / Titanium Liquid Glass) */
+.modal-header {
+  position: relative !important;
+  display: flex !important;
+  align-items: center !important;
+  padding: 8px 14px !important;
+  min-height: 38px !important;
+  background: var(--sl-window-header-bg) !important;
+  border-bottom: 1px solid var(--sl-window-header-border) !important;
+  box-shadow: var(--sl-window-header-shadow) !important;
+  border-top-left-radius: calc(var(--sl-window-radius) - 1px) !important;
+  border-top-right-radius: calc(var(--sl-window-radius) - 1px) !important;
+}
+
+.modal-title {
+  font-size: 0.85rem !important;
+  font-weight: 600 !important;
+  color: var(--sl-window-header-text) !important;
+  text-shadow: var(--sl-window-header-text-shadow) !important;
+  letter-spacing: -0.01em !important;
+  order: 0 !important;
+  margin-bottom: 0 !important;
+}
+
+/* Put controls on the left (Snow Leopard Mac OS style) */
+.modal-header .mac-window-controls {
+  order: -2 !important;
+  margin-inline-start: 0 !important;
+  margin-inline-end: 12px !important;
+}
+
+.modal-header .btn-close {
+  order: -2 !important;
+  margin-inline-start: 0 !important;
+  margin-inline-end: 6px !important;
+}
+
+/* Hide fallback native close button and pseudo-gems when real interactive controls are present */
+.modal-header.has-mac-controls .btn-close,
+.modal-header:has(.mac-window-controls) .btn-close {
+  display: none !important;
+}
+
+.modal-header.has-mac-controls::after,
+.modal-header:has(.mac-window-controls)::after {
+  display: none !important;
+}
+
+/* Fallback static traffic light gems if JS enhancer has not yet run */
+.modal-header:not(.has-mac-controls):not(:has(.mac-window-controls)):has(.btn-close)::after {
+  content: "" !important;
+  display: inline-block !important;
+  order: -1 !important;
+  width: 34px !important; /* 14px min + 6px gap + 14px zoom */
+  height: 14px !important;
+  margin-inline-end: 12px !important;
+  background-image: var(--sl-gem-min), var(--sl-gem-zoom) !important;
+  background-position: 0 center, 20px center !important;
+  background-size: 14px 14px, 14px 14px !important;
+  background-repeat: no-repeat !important;
+  cursor: default !important;
+  transition: background-image 0.1s ease !important;
+  flex-shrink: 0 !important;
+}
+
+/* When hovering over the modal header, all 3 traffic lights reveal their glyphs */
+.modal-header:hover .mac-control.mac-close,
+.mac-window-controls:hover .mac-control.mac-close,
+.modal-header:not(.has-mac-controls):has(.btn-close):hover .btn-close {
+  background-image: var(--sl-gem-close-hover) !important;
+}
+
+.modal-header:hover .mac-control.mac-minimize,
+.mac-window-controls:hover .mac-control.mac-minimize,
+.modal-header:not(.has-mac-controls):has(.btn-close):hover::after {
+  background-image: var(--sl-gem-min-hover) !important;
+}
+
+.modal-header:hover .mac-control.mac-zoom,
+.mac-window-controls:hover .mac-control.mac-zoom {
+  background-image: var(--sl-gem-zoom-hover) !important;
+}
+
+/* Maximized Window Dialog */
+.modal.is-maximized {
+  overflow: hidden !important;
+  padding: 0 !important;
+}
+
+.modal.is-maximized .modal-dialog {
+  width: calc(100vw - 32px) !important;
+  max-width: calc(100vw - 32px) !important;
+  height: calc(100vh - 32px) !important;
+  max-height: calc(100vh - 32px) !important;
+  margin: 16px auto !important;
+  transform: none !important;
+  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.modal.is-maximized .modal-content {
+  height: 100% !important;
+  max-height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  border-radius: var(--sl-window-radius) !important;
+}
+
+.modal.is-maximized .modal-header {
+  flex-shrink: 0 !important;
+}
+
+.modal.is-maximized .modal-body {
+  flex: 1 1 auto !important;
+  overflow-y: auto !important;
+  max-height: none !important;
+}
+
+.modal.is-maximized .modal-footer {
+  flex-shrink: 0 !important;
+}
+
+/* Minimized Window Dialog (Docked to bottom-left strip like Mac OS X) */
+.modal.is-minimized {
+  pointer-events: none !important;
+  background-color: transparent !important;
+}
+
+.modal.is-minimized .modal-dialog {
+  position: fixed !important;
+  bottom: 16px !important;
+  top: auto !important;
+  margin: 0 !important;
+  width: 290px !important;
+  max-width: 290px !important;
+  pointer-events: auto !important;
+  z-index: 1060 !important;
+  transform: none !important;
+  box-shadow: 0 14px 35px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.12) !important;
+  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.modal.is-minimized .modal-content {
+  border-radius: var(--sl-window-radius) !important;
+  overflow: hidden !important;
+  box-shadow: none !important;
+  background: var(--sl-window-bg) !important;
+}
+
+.modal.is-minimized .modal-body,
+.modal.is-minimized .modal-footer {
+  display: none !important;
+}
+
+.modal.is-minimized .modal-header {
+  cursor: pointer !important;
+  border-bottom: none !important;
+  padding: 6px 12px !important;
+  min-height: 34px !important;
+  user-select: none !important;
+}
+
+.modal.is-minimized .modal-title {
+  font-size: 0.78rem !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  max-width: 200px !important;
+}
+
+/* Unblock underlying page when all active modals are minimized */
+body.has-minimized-modal .modal-backdrop {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Modal Body & Footer */
+.modal-body {
+  padding: 14px 16px !important;
+  background-color: var(--sl-window-bg) !important;
+}
+
+.modal-footer {
+  padding: 8px 14px !important;
+  background: var(--sl-window-footer-bg) !important;
+  border-top: 1px solid var(--sl-window-footer-border) !important;
+  border-bottom-left-radius: calc(var(--sl-window-radius) - 1px) !important;
+  border-bottom-right-radius: calc(var(--sl-window-radius) - 1px) !important;
+}
+
+/* Card Elements (Document & Utility Windows) */
+.card {
+  border-radius: 8px !important;
+  border: 1px solid var(--sl-card-border) !important;
+  box-shadow: var(--sl-card-shadow) !important;
+  overflow: hidden !important;
+}
+
+.card-header {
+  background: var(--sl-card-header-bg) !important;
+  border-bottom: 1px solid var(--sl-card-header-border) !important;
+  color: var(--sl-card-header-text) !important;
+  font-weight: 600 !important;
+  padding: 7px 12px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7) !important;
+}
+
+[data-coreui-theme="dark"] .card-header {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+}
+
+/* Ask Agent Panel Window Chrome */
+.ask-agent-panel > header {
+  background: var(--sl-window-header-bg) !important;
+  border-bottom: 1px solid var(--sl-window-header-border) !important;
+  box-shadow: var(--sl-window-header-shadow) !important;
+}
+
+/* Top Application Menu Bar (Snow Leopard Frosted Glass) */
+.header {
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.95) 0%, rgba(238, 238, 238, 0.92) 100%) !important;
+  backdrop-filter: blur(18px) saturate(180%) !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.16) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06) !important;
+}
+
+[data-coreui-theme="dark"] .header {
+  background: linear-gradient(to bottom, rgba(32, 35, 42, 0.95) 0%, rgba(20, 22, 27, 0.92) 100%) !important;
+  backdrop-filter: blur(18px) saturate(180%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35) !important;
+}
+
+/* --------------------------------------------------------------------------
+   5. Aqua Liquid Glass Buttons
+   -------------------------------------------------------------------------- */
+.btn {
+  font-weight: 500 !important;
+  border-radius: 5px !important;
+  transition: background 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease !important;
+}
+
+.btn:active {
+  transform: scale(0.97) !important;
+}
+
+/* Primary Button (Snow Leopard Aqua Gel Pill / Button) */
+.btn-primary {
+  background: var(--sl-btn-primary-bg) !important;
+  border-color: var(--sl-btn-primary-border) !important;
+  color: var(--sl-btn-primary-text) !important;
+  text-shadow: var(--sl-btn-primary-text-shadow) !important;
+  box-shadow: var(--sl-btn-primary-shadow) !important;
+}
+
+.btn-primary:hover {
+  background: var(--sl-btn-primary-hover-bg) !important;
+  border-color: var(--sl-btn-primary-border) !important;
+  color: var(--sl-btn-primary-text) !important;
+}
+
+.btn-primary:active {
+  background: var(--sl-btn-primary-active-bg) !important;
+}
+
+/* Keyboard focus: the gel shadows above are !important, so the ring must be too. */
+.btn:focus-visible,
+.aqua-gel-btn:focus-visible {
+  box-shadow: var(--app-focus-glow) !important;
+}
+
+/* Secondary / Light / Grey Buttons (Snow Leopard Brushed Metallic Button) */
+.btn-secondary,
+.btn-light,
+.aqua-btn-grey,
+.aqua-btn-gray {
+  background: var(--sl-btn-secondary-bg) !important;
+  border-color: var(--sl-btn-secondary-border) !important;
+  color: var(--sl-btn-secondary-text) !important;
+  text-shadow: var(--sl-btn-secondary-text-shadow) !important;
+  box-shadow: var(--sl-btn-secondary-shadow) !important;
+}
+
+.btn-secondary:hover,
+.btn-light:hover {
+  background: var(--sl-btn-secondary-hover-bg) !important;
+  color: var(--sl-btn-secondary-text) !important;
+}
+
+.btn-secondary:active,
+.btn-light:active {
+  background: var(--sl-btn-secondary-active-bg) !important;
+}
+
+/* Dedicated Aqua Gel Button Utility */
+.aqua-gel-btn {
+  position: relative !important;
+  isolation: isolate !important;
+  border-radius: 999px !important;
+  padding: 4px 16px !important;
+  font-weight: 600 !important;
+  color: #fff !important;
+  text-shadow: 0 -1px 1px rgba(0, 20, 60, 0.6) !important;
+  background-color: #267df4 !important;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.35) 0%,
+    rgba(255, 255, 255, 0.1) 48%,
+    rgba(0, 0, 0, 0.08) 50%,
+    rgba(0, 0, 0, 0.2) 100%
+  ) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px rgba(255, 255, 255, 0.25), 0 2px 4px rgba(0, 0, 0, 0.25) !important;
+  border: 1px solid #0947aa !important;
+}
+
+.aqua-gel-btn:hover {
+  background-color: #3b8ff7 !important;
+  color: #fff !important;
+}
+
+.aqua-gel-btn:active {
+  transform: scale(0.96) !important;
+  background-color: #1263d9 !important;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.45) !important;
+}
+
+[data-coreui-theme="dark"] .aqua-gel-btn {
+  color: var(--sl-btn-primary-text) !important;
+  text-shadow: var(--sl-btn-primary-text-shadow) !important;
+  background-color: var(--cui-primary) !important;
+  border: 1px solid var(--sl-btn-primary-border) !important;
+}
+
+[data-coreui-theme="dark"] .aqua-gel-btn:hover {
+  background-color: var(--cui-primary-hover) !important;
+  color: var(--sl-btn-primary-text) !important;
+}
+
+[data-coreui-theme="dark"] .aqua-gel-btn:active {
+  background-color: color-mix(in srgb, var(--cui-primary) 82%, #000) !important;
+}
+
+/* Green Liquid Glass (Emerald Gem - e.g. Quick Task, Continue, Run) */
+.btn-success,
+.aqua-btn-green,
+.aqua-gel-green {
+  background: var(--sl-btn-success-bg) !important;
+  border-color: var(--sl-btn-success-border) !important;
+  color: var(--sl-btn-success-text) !important;
+  text-shadow: var(--sl-btn-success-text-shadow) !important;
+  box-shadow: var(--sl-btn-success-shadow) !important;
+}
+
+.btn-success:hover,
+.aqua-btn-green:hover,
+.aqua-gel-green:hover {
+  background: var(--sl-btn-success-hover-bg) !important;
+  border-color: var(--sl-btn-success-border) !important;
+  color: var(--sl-btn-success-text) !important;
+}
+
+.btn-success:active,
+.aqua-btn-green:active,
+.aqua-gel-green:active {
+  background: var(--sl-btn-success-active-bg) !important;
+}
+
+/* Yellow / Amber Liquid Glass (Topaz Gem - e.g. Fix: Restart Worker, Warning actions) */
+.btn-warning,
+.aqua-btn-yellow,
+.aqua-btn-amber,
+.aqua-gel-yellow {
+  background: var(--sl-btn-warning-bg) !important;
+  border-color: var(--sl-btn-warning-border) !important;
+  color: var(--sl-btn-warning-text) !important;
+  text-shadow: var(--sl-btn-warning-text-shadow) !important;
+  box-shadow: var(--sl-btn-warning-shadow) !important;
+}
+
+.btn-warning:hover,
+.aqua-btn-yellow:hover,
+.aqua-btn-amber:hover,
+.aqua-gel-yellow:hover {
+  background: var(--sl-btn-warning-hover-bg) !important;
+  border-color: var(--sl-btn-warning-border) !important;
+  color: var(--sl-btn-warning-text) !important;
+}
+
+.btn-warning:active,
+.aqua-btn-yellow:active,
+.aqua-btn-amber:active,
+.aqua-gel-yellow:active {
+  background: var(--sl-btn-warning-active-bg) !important;
+}
+
+/* Red Liquid Glass (Ruby Gem - e.g. Stop, Cancel, Kill) */
+.btn-danger,
+.aqua-btn-red,
+.aqua-gel-red {
+  background: var(--sl-btn-danger-bg) !important;
+  border-color: var(--sl-btn-danger-border) !important;
+  color: var(--sl-btn-danger-text) !important;
+  text-shadow: var(--sl-btn-danger-text-shadow) !important;
+  box-shadow: var(--sl-btn-danger-shadow) !important;
+}
+
+.btn-danger:hover,
+.aqua-btn-red:hover,
+.aqua-gel-red:hover {
+  background: var(--sl-btn-danger-hover-bg) !important;
+  border-color: var(--sl-btn-danger-border) !important;
+  color: var(--sl-btn-danger-text) !important;
+}
+
+.btn-danger:active,
+.aqua-btn-red:active,
+.aqua-gel-red:active {
+  background: var(--sl-btn-danger-active-bg) !important;
+}
+
+/* Outline Variants — Translucent Liquid Glass Tints */
+.btn-outline-success {
+  color: #198754 !important;
+  border-color: #198754 !important;
+  background: rgba(40, 167, 69, 0.08) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6) !important;
+}
+.btn-outline-success:hover {
+  background: var(--sl-btn-success-bg) !important;
+  border-color: var(--sl-btn-success-border) !important;
+  color: #ffffff !important;
+  box-shadow: var(--sl-btn-success-shadow) !important;
+}
+
+.btn-outline-success:active {
+  background: var(--sl-btn-success-active-bg) !important;
+  color: #ffffff !important;
+}
+
+.btn-outline-warning {
+  color: #d97706 !important;
+  border-color: #d97706 !important;
+  background: rgba(245, 158, 11, 0.08) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6) !important;
+}
+.btn-outline-warning:hover {
+  background: var(--sl-btn-warning-bg) !important;
+  border-color: var(--sl-btn-warning-border) !important;
+  color: #ffffff !important;
+  box-shadow: var(--sl-btn-warning-shadow) !important;
+}
+.btn-outline-warning:active {
+  background: var(--sl-btn-warning-active-bg) !important;
+  color: #ffffff !important;
+}
+
+.btn-outline-danger {
+  color: #dc2626 !important;
+  border-color: #dc2626 !important;
+  background: rgba(220, 38, 38, 0.08) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6) !important;
+}
+.btn-outline-danger:hover {
+  background: var(--sl-btn-danger-bg) !important;
+  border-color: var(--sl-btn-danger-border) !important;
+  color: #ffffff !important;
+  box-shadow: var(--sl-btn-danger-shadow) !important;
+}
+.btn-outline-danger:active {
+  background: var(--sl-btn-danger-active-bg) !important;
+  color: #ffffff !important;
+}
+
+/* Aqua Cyan Liquid Glass (Info Button) */
+.btn-info {
+  background: linear-gradient(to bottom, #38bdf8 0%, #0ea5e9 46%, #0284c7 50%, #0369a1 100%) !important;
+  border-color: #0284c7 !important;
+  color: #ffffff !important;
+  text-shadow: 0 -1px 1px rgba(0, 30, 60, 0.7) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 0 0 1px rgba(255, 255, 255, 0.2), 0 1px 3px rgba(0, 0, 0, 0.2) !important;
+}
+.btn-info:hover {
+  background: linear-gradient(to bottom, #7dd3fc 0%, #38bdf8 46%, #0ea5e9 50%, #0284c7 100%) !important;
+  color: #ffffff !important;
+}
+.btn-info:active {
+  background: linear-gradient(to bottom, #0369a1 0%, #0284c7 50%, #0ea5e9 100%) !important;
+}
+
+/* Dark mode adjustments for outline variants */
+[data-coreui-theme="dark"] .btn-outline-success {
+  color: #34d399 !important;
+  border-color: #10b981 !important;
+  background: rgba(16, 185, 129, 0.12) !important;
+}
+[data-coreui-theme="dark"] .btn-outline-warning {
+  color: #fbbf24 !important;
+  border-color: #f59e0b !important;
+  background: rgba(245, 158, 11, 0.12) !important;
+}
+[data-coreui-theme="dark"] .btn-outline-danger {
+  color: #f87171 !important;
+  border-color: #ef4444 !important;
+  background: rgba(239, 68, 68, 0.12) !important;
+}
+
+/* Colored Pill Utilities */
+.aqua-gel-btn.aqua-green {
+  background-color: #28a745 !important;
+  border-color: #197a2e !important;
+  text-shadow: 0 -1px 1px rgba(0, 50, 15, 0.7) !important;
+}
+.aqua-gel-btn.aqua-green:hover { background-color: #34c759 !important; }
+.aqua-gel-btn.aqua-green:active { background-color: #1e8735 !important; }
+
+.aqua-gel-btn.aqua-yellow {
+  background-color: #f59e0b !important;
+  border-color: #b45309 !important;
+  text-shadow: 0 -1px 1px rgba(90, 40, 0, 0.75) !important;
+}
+.aqua-gel-btn.aqua-yellow:hover { background-color: #fbbf24 !important; }
+.aqua-gel-btn.aqua-yellow:active { background-color: #d97706 !important; }
+
+.aqua-gel-btn.aqua-red {
+  background-color: #dc2626 !important;
+  border-color: #991b1b !important;
+  text-shadow: 0 -1px 1px rgba(60, 0, 0, 0.8) !important;
+}
+.aqua-gel-btn.aqua-red:hover { background-color: #ef4444 !important; }
+.aqua-gel-btn.aqua-red:active { background-color: #b91c1c !important; }
+
+/* --------------------------------------------------------------------------
+   6. Snow Leopard Scrollbars & Stepper Buttons
+   -------------------------------------------------------------------------- */
+/* WebKit Scrollbars */
+::-webkit-scrollbar {
+  width: 15px !important;
+  height: 15px !important;
+  background-color: var(--sl-sb-track-bg) !important;
+}
+
+/* Scrollbar Stepper Buttons (Snow Leopard Style) */
+::-webkit-scrollbar-button {
+  display: block !important;
+  width: 15px !important;
+  height: 16px !important;
+  background-color: var(--sl-sb-track-bg) !important;
+  background-repeat: no-repeat !important;
+  background-position: center !important;
+  background-size: contain !important;
+}
+
+/* Vertical Up Button */
+::-webkit-scrollbar-button:vertical:decrement {
+  background-image: var(--sl-sb-btn-up) !important;
+}
+::-webkit-scrollbar-button:vertical:decrement:active {
+  background-image: var(--sl-sb-btn-up-active) !important;
+}
+
+/* Vertical Down Button */
+::-webkit-scrollbar-button:vertical:increment {
+  background-image: var(--sl-sb-btn-down) !important;
+}
+::-webkit-scrollbar-button:vertical:increment:active {
+  background-image: var(--sl-sb-btn-down-active) !important;
+}
+
+/* Horizontal Left Button */
+::-webkit-scrollbar-button:horizontal:decrement {
+  background-image: var(--sl-sb-btn-left) !important;
+}
+::-webkit-scrollbar-button:horizontal:decrement:active {
+  background-image: var(--sl-sb-btn-left-active) !important;
+}
+
+/* Horizontal Right Button */
+::-webkit-scrollbar-button:horizontal:increment {
+  background-image: var(--sl-sb-btn-right) !important;
+}
+::-webkit-scrollbar-button:horizontal:increment:active {
+  background-image: var(--sl-sb-btn-right-active) !important;
+}
+
+/* Scrollbar Track (Frosted Capsule Groove) */
+::-webkit-scrollbar-track {
+  background-color: var(--sl-sb-track-bg) !important;
+  border-left: 1px solid var(--sl-sb-track-border) !important;
+  border-right: 1px solid var(--sl-sb-track-border) !important;
+  box-shadow: inset 1px 0 2px rgba(0, 0, 0, 0.1), inset -1px 0 2px rgba(0, 0, 0, 0.08) !important;
+}
+
+::-webkit-scrollbar-track:horizontal {
+  border-left: none !important;
+  border-right: none !important;
+  border-top: 1px solid var(--sl-sb-track-border) !important;
+  border-bottom: 1px solid var(--sl-sb-track-border) !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.1), inset 0 -1px 2px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* Scrollbar Thumb (Aqua Liquid Glass Capsule) */
+::-webkit-scrollbar-thumb {
+  background: var(--sl-sb-thumb-bg) !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--sl-sb-thumb-border) !important;
+  box-shadow: var(--sl-sb-thumb-shadow) !important;
+  min-height: 28px !important;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--sl-sb-thumb-hover-bg) !important;
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: var(--sl-sb-thumb-active-bg) !important;
+}
+
+/* Scrollbar Corner */
+::-webkit-scrollbar-corner {
+  background-color: var(--sl-sb-track-bg) !important;
+}
+
+/* Terminal Log specific scrollbar integration */
+.terminal-log {
+  scrollbar-width: auto !important;
+}
+.terminal-log::-webkit-scrollbar {
+  width: 14px !important;
+  height: 14px !important;
+}
+
+/* Firefox standard scrollbar fallback */
+* {
+  scrollbar-color: #429af2 var(--sl-sb-track-bg);
+  scrollbar-width: auto;
+}
+
+[data-coreui-theme="dark"] * {
+  scrollbar-color: #38465a var(--sl-sb-track-bg);
+}
+
+/* --------------------------------------------------------------------------
+   Segmented control (Aqua liquid glass) — e.g. MermaidBlock's
+   Diagram | Source switch. One capsule of gel segments; the pressed segment
+   sinks into the accent gel, the others stay glass.
+   -------------------------------------------------------------------------- */
+.md-mermaid-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  margin-top: 0.25rem;
+}
+.md-mermaid-bar > span:first-child {
+  opacity: 0.6;
+}
+.sl-segmented {
+  display: inline-flex;
+  align-items: stretch;
+  padding: 1px;
+  border-radius: 999px;
+  border: 1px solid var(--sl-btn-secondary-border);
+  background: color-mix(in srgb, var(--cui-body-bg) 55%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+  backdrop-filter: blur(12px) saturate(180%);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12), 0 1px 0 rgba(255, 255, 255, 0.55);
+  isolation: isolate;
+}
+.sl-segmented .sl-segmented-btn {
+  position: relative;
+  appearance: none;
+  margin: 0;
+  min-width: 4.25rem;
+  padding: 0.15rem 0.8rem;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  text-transform: capitalize;
+  text-decoration: none;
+  color: var(--sl-btn-secondary-text);
+  text-shadow: var(--sl-btn-secondary-text-shadow);
+  background: var(--sl-btn-secondary-bg);
+  box-shadow: var(--sl-btn-secondary-shadow);
+  cursor: pointer;
+  transition: background 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
+}
+.sl-segmented .sl-segmented-btn + .sl-segmented-btn {
+  margin-left: 1px;
+}
+/* The gloss: a soft highlight across the top half of each glass segment. */
+.sl-segmented .sl-segmented-btn::before {
+  content: '';
+  position: absolute;
+  inset: 1px 4px 50% 4px;
+  border-radius: 999px 999px 40% 40%;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0));
+  pointer-events: none;
+  z-index: -1;
+}
+.sl-segmented .sl-segmented-btn:hover {
+  background: var(--sl-btn-secondary-hover-bg);
+}
+.sl-segmented .sl-segmented-btn[aria-pressed='true'] {
+  color: var(--sl-btn-primary-text);
+  text-shadow: var(--sl-btn-primary-text-shadow);
+  background: var(--sl-btn-primary-bg);
+  box-shadow: var(--sl-btn-primary-shadow), inset 0 -1px 2px rgba(0, 0, 0, 0.2);
+  cursor: default;
+}
+.sl-segmented .sl-segmented-btn:active:not([aria-pressed='true']) {
+  background: var(--sl-btn-secondary-active-bg);
+}
+.sl-segmented .sl-segmented-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--cui-primary) 60%, transparent);
+  outline-offset: 1px;
+  z-index: 1;
+}
+[data-coreui-theme="dark"] .sl-segmented {
+  background: color-mix(in srgb, var(--cui-body-bg) 45%, transparent);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+[data-coreui-theme="dark"] .sl-segmented .sl-segmented-btn::before {
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0));
+}
+@media (pointer: coarse) {
+  .sl-segmented .sl-segmented-btn {
+    min-height: 2rem;
+    padding: 0.3rem 1rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sl-segmented .sl-segmented-btn {
+    transition: none;
+  }
+}

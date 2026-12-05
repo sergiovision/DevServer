@@ -1,13 +1,21 @@
 'use client';
 
+/**
+ * The Ideas page: a drag-and-drop outline of folders and ideas (IdeaTree) on
+ * the left, the selected node's editor on the right, and a draggable divider
+ * between them whose position is remembered per browser.
+ */
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { CButton, CSpinner } from '@coreui/react-pro';
-import { IdeaTree, type IdeaNode } from './IdeaTree';
+import { IdeaTree } from './IdeaTree';
 import { IdeaEditor } from './IdeaEditor';
 import { ImportModal } from './ImportModal';
+import { SplitHandle, usePaneWidth } from './SplitHandle';
 import { EmptyState } from '@/components/EmptyState';
 import { api, errorMessage, isApiError, type ApiError } from '@/lib/api-client';
+import { appendSortOrder, applyMoves, canMoveUnder, planMove } from '@/lib/idea-tree';
 
 // The goal/plan actions word "the route said no" ("… failed: <reason>")
 // differently from "the request never completed" ("… error: <reason>").
@@ -47,20 +55,16 @@ export interface Idea {
   updated_at: string;
 }
 
-function buildTree(flat: Idea[]): IdeaNode[] {
-  const byId = new Map<number, IdeaNode>();
-  flat.forEach((row) => byId.set(row.id, { ...row, children: [] }));
-  const roots: IdeaNode[] = [];
-  flat.forEach((row) => {
-    const node = byId.get(row.id)!;
-    if (row.parent_id == null) {
-      roots.push(node);
-    } else {
-      byId.get(row.parent_id)?.children.push(node);
-    }
-  });
-  return roots;
-}
+// The tree pane's size, dragged on the divider and remembered per browser:
+// its width when the panes sit side by side, its height when they stack.
+const TREE_WIDTH_KEY = 'devserver.ideas.treeWidth';
+const TREE_WIDTH_DEFAULT = 340;
+const TREE_WIDTH_MIN = 200;
+const TREE_WIDTH_MAX = 720;
+const TREE_HEIGHT_KEY = 'devserver.ideas.treeHeight';
+const TREE_HEIGHT_DEFAULT = 320;
+const TREE_HEIGHT_MIN = 160;
+const TREE_HEIGHT_MAX = 600;
 
 export function IdeasView() {
   const router = useRouter();
@@ -70,6 +74,16 @@ export function IdeasView() {
   const [convertingPlan, setConvertingPlan] = useState(false);
   const [busy, setBusy] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  // A failed move or rename — separate from the load error, because the tree
+  // is still on screen and still usable.
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [treeWidth, setTreeWidth] = usePaneWidth(TREE_WIDTH_KEY, TREE_WIDTH_DEFAULT, TREE_WIDTH_MIN, TREE_WIDTH_MAX);
+  const [treeHeight, setTreeHeight] = usePaneWidth(
+    TREE_HEIGHT_KEY,
+    TREE_HEIGHT_DEFAULT,
+    TREE_HEIGHT_MIN,
+    TREE_HEIGHT_MAX,
+  );
 
   const load = useCallback(async () => {
     try {
@@ -89,69 +103,46 @@ export function IdeasView() {
     [ideas, selectedId],
   );
 
-  const tree = useMemo(() => (ideas ? buildTree(ideas) : []), [ideas]);
-
-  // Set of descendant ids for a given idea (used to block cyclic drops).
-  const descendantsOf = useCallback(
-    (rootId: number): Set<number> => {
-      const out = new Set<number>();
-      if (!ideas) return out;
-      const childrenBy = new Map<number, number[]>();
-      ideas.forEach((i) => {
-        if (i.parent_id != null) {
-          const arr = childrenBy.get(i.parent_id) ?? [];
-          arr.push(i.id);
-          childrenBy.set(i.parent_id, arr);
-        }
-      });
-      const stack = [rootId];
-      while (stack.length) {
-        const id = stack.pop()!;
-        for (const child of childrenBy.get(id) ?? []) {
-          if (!out.has(child)) {
-            out.add(child);
-            stack.push(child);
-          }
-        }
-      }
-      return out;
-    },
+  const canMove = useCallback(
+    (draggedId: number, parentId: number | null) => canMoveUnder(ideas ?? [], draggedId, parentId),
     [ideas],
   );
 
-  // Is moving `draggedId` under `targetId` (null = root) a legal move?
-  const canReparent = useCallback(
-    (draggedId: number, targetId: number | null): boolean => {
-      if (draggedId === targetId) return false;
-      const dragged = ideas?.find((i) => i.id === draggedId);
-      if (!dragged) return false;
-      // No-op: already has this parent.
-      if ((dragged.parent_id ?? null) === (targetId ?? null)) return false;
-      // Cannot drop onto one of its own descendants (would create a cycle).
-      if (targetId != null && descendantsOf(draggedId).has(targetId)) return false;
-      return true;
-    },
-    [ideas, descendantsOf],
-  );
-
-  const reparent = useCallback(
-    async (draggedId: number, targetId: number | null) => {
-      if (!ideas || !canReparent(draggedId, targetId)) return;
-      const prev = ideas;
-      // Optimistic update so the tree reflects the move without a full reload.
-      setIdeas((cur) =>
-        cur
-          ? cur.map((i) => (i.id === draggedId ? { ...i, parent_id: targetId } : i))
-          : cur,
+  /**
+   * Apply a drop: the affected sibling lists are renumbered (lib/idea-tree.ts)
+   * and shown at once, then each changed row is written with its own
+   * `PATCH /api/ideas/{id}` — the API has no batch move. A failed write
+   * reloads the server's truth rather than guessing which rows landed.
+   */
+  const moveNodes = useCallback(
+    async (draggedIds: number[], parentId: number | null, index: number) => {
+      if (!ideas) return;
+      const moves = planMove(ideas, draggedIds, parentId, index);
+      if (moves.length === 0) return;
+      setIdeas((cur) => (cur ? applyMoves(cur, moves) : cur));
+      const results = await Promise.allSettled(
+        moves.map((m) => api.patch(`/api/ideas/${m.id}`, { parent_id: m.parent_id, sort_order: m.sort_order })),
       );
-      try {
-        await api.patch(`/api/ideas/${draggedId}`, { parent_id: targetId });
-      } catch {
-        // Roll back on failure.
-        setIdeas(prev);
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (failed) {
+        setActionError(`Move failed: ${errorMessage(failed.reason)}`);
+        await load();
       }
     },
-    [ideas, canReparent],
+    [ideas, load],
+  );
+
+  const renameNode = useCallback(
+    async (id: number, title: string) => {
+      setIdeas((cur) => (cur ? cur.map((i) => (i.id === id ? { ...i, title } : i)) : cur));
+      try {
+        await api.patch(`/api/ideas/${id}`, { title });
+      } catch (e) {
+        setActionError(`Rename failed: ${errorMessage(e)}`);
+        await load();
+      }
+    },
+    [load],
   );
 
   const createNode = useCallback(
@@ -170,11 +161,18 @@ export function IdeasView() {
         .post<Idea>('/api/ideas', { parent_id: parentId, kind, title })
         .catch(() => null);
       if (created) {
+        // The create route leaves `sort_order` at its default; once a folder
+        // has been reordered that would put the new row first, so place it
+        // after its siblings. Best-effort: a failure only affects the order.
+        const sortOrder = appendSortOrder(ideas ?? [], parentId);
+        if (sortOrder > 0) {
+          await api.patch(`/api/ideas/${created.id}`, { sort_order: sortOrder }).catch(() => null);
+        }
         await load();
         setSelectedId(created.id);
       }
     },
-    [selected, load],
+    [selected, ideas, load],
   );
 
   const saveSelected = useCallback(
@@ -322,16 +320,39 @@ export function IdeasView() {
           Failed to load ideas: {error}
         </div>
       )}
+      {actionError && (
+        <div className="alert alert-danger py-2 d-flex align-items-start gap-2" role="alert">
+          <span className="flex-grow-1">{actionError}</span>
+          <button
+            type="button"
+            className="btn-close btn-sm"
+            aria-label="Dismiss"
+            onClick={() => setActionError(null)}
+          />
+        </div>
+      )}
 
       {ideas === null && !error ? (
         <div className="text-center py-5">
           <CSpinner />
         </div>
       ) : (
-        <div className="row g-3">
-          <div className="col-md-4">
-            <div className="border rounded p-2" style={{ minHeight: 400 }}>
-              {tree.length === 0 ? (
+        // Two panes on one divider: the tree keeps the size the operator
+        // dragged it to and the editor takes the rest. `minWidth: 0` stops the
+        // editor's own content from widening it past its share.
+        <div
+          className="ideas-workbench d-flex flex-column flex-md-row align-items-stretch gap-2 gap-md-0"
+          style={
+            {
+              '--idea-tree-width': `${treeWidth}px`,
+              '--idea-tree-height': `${treeHeight}px`,
+            } as React.CSSProperties
+          }
+        >
+          <div className="idea-split-tree">
+            <div className="border rounded p-2 h-100" style={{ minHeight: 160, overflowY: 'auto' }}>
+              {/* No list at all means the load failed; the alert above says so. */}
+              {!ideas ? null : ideas.length === 0 ? (
                 <EmptyState
                   compact
                   title="No ideas yet"
@@ -339,16 +360,35 @@ export function IdeasView() {
                 />
               ) : (
                 <IdeaTree
-                  nodes={tree}
+                  items={ideas}
                   selectedId={selectedId}
                   onSelect={setSelectedId}
-                  onReparent={reparent}
-                  canReparent={canReparent}
+                  onMove={moveNodes}
+                  canMove={canMove}
+                  onRename={renameNode}
                 />
               )}
             </div>
           </div>
-          <div className="col-md-8">
+          {/* Stacked panes (narrow screens) resize the tree's height. */}
+          <SplitHandle
+            width={treeHeight}
+            onResize={setTreeHeight}
+            min={TREE_HEIGHT_MIN}
+            max={TREE_HEIGHT_MAX}
+            orientation="horizontal"
+            label="Resize the idea tree height"
+            className="d-block d-md-none my-1"
+          />
+          <SplitHandle
+            width={treeWidth}
+            onResize={setTreeWidth}
+            min={TREE_WIDTH_MIN}
+            max={TREE_WIDTH_MAX}
+            label="Resize the idea tree"
+            className="d-none d-md-block"
+          />
+          <div className="flex-grow-1" style={{ minWidth: 0 }}>
             <IdeaEditor
               idea={selected}
               onSave={saveSelected}

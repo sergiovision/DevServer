@@ -4,6 +4,14 @@ A tour of every screen and subsystem. Back to the [README](../README.md).
 
 > **This is where it started.** DevServer is the open-source MVP. [DevAgentForce](https://github.com/sergiovision/DevAgentForce) is what it grew into: a sealed secrets vault, a live cockpit for every agent, a memory for every repo. [Compare the editions →](https://capitaltools.app/devagentforce#editions)
 
+## Dashboard UI — skin, shell and layout
+
+The whole dashboard uses one Aqua-style skin (`snowleopard.css` over `globals.css` and `cockpit.css`) in light and dark. Every modal gets traffic-light controls; red closes it through the modal's own close path. On desktop the sidebar collapses to a 48 px icon rail and remembers the choice; on mobile it stays an overlay drawer. The task page shows a posture line (workspace + git delivery; local repos never push) above an action bar with one primary action chosen by status, at most three secondary buttons and everything else, including Delete, in a `⋯` menu. The task form keeps run settings in a collapsible **Advanced** section that summarises non-default values on one line. Settings show one area at a time (`/settings?area=<id>` links to one), and Ideas is a keyboard- and drag-and-drop tree with inline rename.
+
+📂 [`AppShell.tsx`](../apps/web/src/components/AppShell.tsx) · [`task-actions.ts`](../apps/web/src/lib/task-actions.ts) · [`task-posture.ts`](../apps/web/src/lib/task-posture.ts) · [`task-form-advanced.ts`](../apps/web/src/lib/task-form-advanced.ts) · [`SettingsShell.tsx`](../apps/web/src/components/SettingsShell.tsx) · [`IdeaTree.tsx`](../apps/web/src/components/IdeaTree.tsx)
+
+---
+
 ## Dashboard — what's running, what's queued, what cost what
 
 <a href="../assets/dashboard.png"><img src="../assets/dashboard.png" alt="DevServer dashboard — worker status bar, running agents, queue controls, analytics summary row with cost and success rate, duration and turns-per-task charts" width="100%" /></a>
@@ -206,9 +214,9 @@ Restarting the worker before a retry is **opt-in**: pass `restart_on_failed: tru
 
 ## Sessions — live Claude Code and Codex sessions on this machine
 
-The **Sessions** page lists local Claude Code and Codex CLI sessions (including ones DevServer did not start), shows which task a session belongs to, and tails its transcript with secrets redacted. Stale Claude sessions can be deleted.
+The **Sessions** page lists local Claude Code and Codex CLI sessions (including ones DevServer did not start), shows which task a session belongs to, and tails its transcript with secrets redacted. Stale Claude sessions can be deleted. Claude and Codex sessions share one list grouped by task (task-less sessions grouped by working folder, live first), the list/transcript divider can be dragged, and the transcript has its own remembered light/dark toggle.
 
-📂 [`claude_sessions.py`](../apps/worker/src/services/claude_sessions.py) · [`codex_sessions.py`](../apps/worker/src/services/codex_sessions.py) · [`SessionsView.tsx`](../apps/web/src/components/SessionsView.tsx)
+📂 [`claude_sessions.py`](../apps/worker/src/services/claude_sessions.py) · [`codex_sessions.py`](../apps/worker/src/services/codex_sessions.py) · [`sessions/SessionsView.tsx`](../apps/web/src/components/sessions/SessionsView.tsx)
 
 ## A2A — DevServer as an agent for other agents
 

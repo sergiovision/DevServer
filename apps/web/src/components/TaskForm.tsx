@@ -5,9 +5,13 @@
  * Fill Task system-LLM call; field visibility follows `lib/task-types.ts`.
  * The post-completion action is edited as a draft and validated on submit
  * (`lib/post-completion-action.ts`), so a half-filled picker never saves.
+ * Run settings a typical task leaves alone live in a collapsible Advanced
+ * section whose header summarises whatever is not default
+ * (`lib/task-form-advanced.ts`); the request body is built by
+ * `lib/task-form-body.ts`.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   CForm,
@@ -24,6 +28,8 @@ import {
   CCol,
   CAlert,
 } from '@coreui/react-pro';
+import CIcon from '@coreui/icons-react';
+import { cilChevronBottom, cilChevronRight } from '@coreui/icons';
 import type { Repo, Task, TaskTemplate, GitFlow, AgentVendor, TaskType } from '@/lib/types';
 import {
   defaultModelFor,
@@ -43,6 +49,14 @@ import {
   draftToAction,
   type PostCompletionDraft,
 } from '@/lib/post-completion-action';
+import {
+  ADVANCED_OPEN_KEY,
+  advancedDiffKey,
+  advancedDiffs,
+  advancedSummary,
+  shouldAutoOpen,
+} from '@/lib/task-form-advanced';
+import { buildTaskRequestBody, type TaskFormState } from '@/lib/task-form-body';
 
 interface TaskFormProps {
   repos: Repo[];
@@ -94,7 +108,7 @@ export function TaskForm({ repos, task, templates = [] }: TaskFormProps) {
   const prefillDescription = !isEdit ? searchParams.get('description') : null;
   const agentRegistry = useAgentRegistry();
 
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<TaskFormState>({
     repo_id: task?.repo_id?.toString() || '',
     task_key: task?.task_key || '',
     title: task?.title || '',
@@ -132,6 +146,10 @@ export function TaskForm({ repos, task, templates = [] }: TaskFormProps) {
   const [systemVendor, setSystemVendor] = useState<AgentVendor>('glm');
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
+  // Collapsed by default; the operator's choice is remembered, and the
+  // section opens by itself when a field inside it becomes non-default.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const advancedKeyRef = useRef('');
 
   // On the create form, default the repository to the one used in the
   // previously created task (read from localStorage after mount to avoid a
@@ -226,6 +244,46 @@ export function TaskForm({ repos, task, templates = [] }: TaskFormProps) {
   const selectedRepo = repos.find((r) => r.id === parseInt(formData.repo_id));
   const isLocalRepo = selectedRepo?.provider === 'local';
   const typeEntry = taskTypeEntry(formData.task_type);
+
+  const advanced = advancedDiffs({
+    agentVendor: formData.agent_vendor,
+    claudeModel: formData.claude_model,
+    defaultModel: agentRegistry ? defaultModelFor(agentRegistry, formData.agent_vendor) : null,
+    claudeMode: formData.claude_mode,
+    backupVendor: formData.backup_vendor,
+    backupModel: formData.backup_model,
+    defaultBackupModel: agentRegistry ? defaultModelFor(agentRegistry, 'anthropic') : null,
+    postCompletion,
+  });
+  const advancedKey = advancedDiffKey(advanced);
+  const advancedText = advancedSummary(advanced);
+
+  // The remembered choice is read after mount so the server render and the
+  // first client render agree.
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(ADVANCED_OPEN_KEY) === '1') setAdvancedOpen(true);
+    } catch {
+      /* storage disabled: the section starts closed */
+    }
+  }, []);
+
+  // A setting in effect is never folded away unseen: a template, prefill,
+  // Fill Task or an edited task that makes a new field non-default opens it.
+  useEffect(() => {
+    if (shouldAutoOpen(advancedKeyRef.current, advancedKey)) setAdvancedOpen(true);
+    advancedKeyRef.current = advancedKey;
+  }, [advancedKey]);
+
+  const toggleAdvanced = () => {
+    const next = !advancedOpen;
+    setAdvancedOpen(next);
+    try {
+      window.localStorage.setItem(ADVANCED_OPEN_KEY, next ? '1' : '0');
+    } catch {
+      /* storage disabled: the choice lasts for this page only */
+    }
+  };
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>,
@@ -323,19 +381,7 @@ export function TaskForm({ repos, task, templates = [] }: TaskFormProps) {
     setError('');
 
     try {
-      const body = {
-        post_completion_action: postCompletionAction.value,
-        ...formData,
-        // Repo-optional types (skill/research) may have no repository.
-        repo_id: formData.repo_id ? parseInt(formData.repo_id) : null,
-        priority: 3,
-        labels: [],
-        mode: 'autonomous',
-        claude_model: formData.claude_model.trim() || null,
-        backup_vendor: formData.backup_vendor !== formData.agent_vendor ? formData.backup_vendor : null,
-        backup_model: formData.backup_model.trim() || null,
-        max_turns: formData.max_turns,
-      };
+      const body = buildTaskRequestBody(formData, postCompletionAction.value);
 
       const data = isEdit
         ? await api.patch<{ id: number }>(`/api/tasks/${task!.id}`, body)
@@ -365,13 +411,39 @@ export function TaskForm({ repos, task, templates = [] }: TaskFormProps) {
   };
 
   return (
-    <CCard>
+    <CCard className="task-studio">
       <CCardHeader>
         <strong>{isEdit ? 'Edit Task' : 'Create Task'}</strong>
       </CCardHeader>
       <CCardBody>
         {error && <CAlert color="danger">{error}</CAlert>}
         <CForm onSubmit={handleSubmit}>
+          {/* Submit and Cancel lead the form so they are reachable without
+              scrolling a long form, on small screens too. */}
+          <div className="task-studio-actions d-flex align-items-center gap-2 mb-2">
+            <CButton type="submit" color="primary" disabled={saving}>
+              {saving ? 'Saving...' : isEdit ? 'Update Task' : 'Create Task'}
+            </CButton>
+            <CButton
+              type="button"
+              color="secondary"
+              variant="outline"
+              onClick={() => router.back()}
+            >
+              Cancel
+            </CButton>
+            <span
+              className="small text-body-secondary ms-auto text-truncate"
+              style={{ minWidth: 0 }}
+              data-testid="task-key-label"
+              title={isEdit ? undefined : 'Typed below or suggested by Fill Task'}
+            >
+              Task Key:{' '}
+              {formData.task_key ? <code>{formData.task_key}</code> : <em>not set</em>}
+            </span>
+          </div>
+          <div className="task-studio-grid">
+          <section aria-label="Task definition">
           {!isEdit && templates.length > 0 && (
             <div className="mb-3">
               <CFormLabel>Load from Template</CFormLabel>
@@ -507,7 +579,9 @@ export function TaskForm({ repos, task, templates = [] }: TaskFormProps) {
               />
             </div>
           )}
+          </section>
 
+          <section className="task-studio-controls" aria-label="Agent execution controls">
           {typeEntry.showGitFlow && (
           <div className="mb-3">
             <CFormLabel>Git flow</CFormLabel>
@@ -552,78 +626,13 @@ export function TaskForm({ repos, task, templates = [] }: TaskFormProps) {
           </div>
           )}
 
-          <CRow className="mb-3">
-            <CCol md={3}>
-              <CFormLabel>Max Turns</CFormLabel>
-              <MaxTurnsInput
-                value={formData.max_turns}
-                onChange={(v) => setFormData((prev) => ({ ...prev, max_turns: v }))}
-              />
-              <small className="text-body-secondary">Blank or empty = unlimited</small>
-            </CCol>
-            <CCol md={3}>
-              <CFormLabel>Billing</CFormLabel>
-              <CFormSelect
-                name="claude_mode"
-                value={formData.claude_mode}
-                onChange={handleChange}
-              >
-                <option value="api">API Platform</option>
-                <option value="max">Max (subscription)</option>
-              </CFormSelect>
-            </CCol>
-          </CRow>
-
-          <CRow className="mb-3">
-            <CCol md={3}>
-              <CFormLabel>Vendor</CFormLabel>
-              <CFormSelect
-                name="agent_vendor"
-                value={formData.agent_vendor}
-                onChange={(e) => handleVendorChange(e.target.value as AgentVendor)}
-              >
-                {vendorOptions(agentRegistry, formData.agent_vendor).map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.label}
-                  </option>
-                ))}
-              </CFormSelect>
-            </CCol>
-            <CCol md={6}>
-              <CFormLabel>
-                Model{' '}
-                <small className="text-body-secondary">
-                  (blank = repo default
-                  {formData.repo_id
-                    ? `: ${repos.find((r) => r.id === parseInt(formData.repo_id))?.claude_model ?? '—'}`
-                    : ''}
-                  )
-                </small>
-              </CFormLabel>
-              <ModelCombobox
-                name="claude_model"
-                vendor={formData.agent_vendor}
-                value={formData.claude_model}
-                onChange={(model) => setFormData((prev) => ({ ...prev, claude_model: model }))}
-                placeholder="Leave blank to use repo default"
-              />
-            </CCol>
-          </CRow>
-
           <div className="mb-3">
-            <CFormLabel>Backup Model</CFormLabel>
-            <VendorModelPicker
-              vendor={formData.backup_vendor}
-              model={formData.backup_model}
-              // The picker itself moves the model to the new vendor's default.
-              onVendorChange={(v) => setFormData((prev) => ({ ...prev, backup_vendor: v }))}
-              onModelChange={(m) => setFormData((prev) => ({ ...prev, backup_model: m }))}
-              modelLabel="Backup Model"
-              modelPlaceholder="Blank = retry with the primary model"
-              vendorName="backup_vendor"
-              modelName="backup_model"
+            <CFormLabel>Max Turns</CFormLabel>
+            <MaxTurnsInput
+              value={formData.max_turns}
+              onChange={(v) => setFormData((prev) => ({ ...prev, max_turns: v }))}
             />
-            <small className="text-body-secondary">Auto-failover: if the primary vendor/model fails after all retries, switches to this backup. Different vendor = cross-vendor failover.</small>
+            <small className="text-body-secondary">Blank or empty = unlimited</small>
           </div>
 
           {typeEntry.showSkipVerify && (
@@ -637,32 +646,121 @@ export function TaskForm({ repos, task, templates = [] }: TaskFormProps) {
               />
             </div>
           )}
-
-          <div className="mb-3">
-            <CFormLabel>When this task finishes</CFormLabel>
-            <PostCompletionActionSelect
-              value={postCompletion}
-              onChange={setPostCompletion}
-              currentTaskId={task?.id}
-            />
-            <small className="text-body-secondary">
-              Optional follow-up: re-run another task or start a skill in the same repo. Cancelled
-              tasks never trigger it; automatic chains stop after 3 hops.
-            </small>
+          </section>
           </div>
 
-          <div className="d-flex gap-2">
-            <CButton type="submit" color="primary" disabled={saving}>
-              {saving ? 'Saving...' : isEdit ? 'Update Task' : 'Create Task'}
-            </CButton>
-            <CButton
+          {/* Advanced: run settings a typical task leaves at their defaults.
+              The fields stay mounted while folded so their state survives a
+              toggle; the header names whatever is not default. */}
+          <div className="border rounded mt-2">
+            <button
               type="button"
-              color="secondary"
-              variant="outline"
-              onClick={() => router.back()}
+              id="task-advanced-toggle"
+              className="task-advanced-toggle btn btn-sm w-100 d-flex align-items-center gap-2 text-start border-0"
+              aria-expanded={advancedOpen}
+              aria-controls="task-advanced-fields"
+              onClick={toggleAdvanced}
             >
-              Cancel
-            </CButton>
+              <CIcon
+                icon={advancedOpen ? cilChevronBottom : cilChevronRight}
+                size="sm"
+                className="flex-shrink-0"
+                aria-hidden="true"
+              />
+              <span className="fw-semibold flex-shrink-0">Advanced</span>
+              {!advancedOpen && (
+                <span
+                  className="small text-body-secondary text-truncate"
+                  style={{ minWidth: 0 }}
+                  title={advancedText}
+                >
+                  {advancedText}
+                </span>
+              )}
+            </button>
+            <div
+              id="task-advanced-fields"
+              role="region"
+              aria-labelledby="task-advanced-toggle"
+              hidden={!advancedOpen}
+              className="px-2 pt-1"
+            >
+              <CRow className="mb-3">
+                <CCol md={3}>
+                  <CFormLabel>Vendor</CFormLabel>
+                  <CFormSelect
+                    name="agent_vendor"
+                    value={formData.agent_vendor}
+                    onChange={(e) => handleVendorChange(e.target.value as AgentVendor)}
+                  >
+                    {vendorOptions(agentRegistry, formData.agent_vendor).map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </CFormSelect>
+                </CCol>
+                <CCol md={6}>
+                  <CFormLabel>
+                    Model{' '}
+                    <small className="text-body-secondary">
+                      (blank = repo default
+                      {formData.repo_id
+                        ? `: ${repos.find((r) => r.id === parseInt(formData.repo_id))?.claude_model ?? '—'}`
+                        : ''}
+                      )
+                    </small>
+                  </CFormLabel>
+                  <ModelCombobox
+                    name="claude_model"
+                    vendor={formData.agent_vendor}
+                    value={formData.claude_model}
+                    onChange={(model) => setFormData((prev) => ({ ...prev, claude_model: model }))}
+                    placeholder="Leave blank to use repo default"
+                  />
+                </CCol>
+                <CCol md={3}>
+                  <CFormLabel>Billing</CFormLabel>
+                  <CFormSelect
+                    name="claude_mode"
+                    value={formData.claude_mode}
+                    onChange={handleChange}
+                  >
+                    <option value="api">API Platform</option>
+                    <option value="max">Max (subscription)</option>
+                  </CFormSelect>
+                </CCol>
+              </CRow>
+
+              <div className="mb-3">
+                <CFormLabel>Backup Model</CFormLabel>
+                <VendorModelPicker
+                  vendor={formData.backup_vendor}
+                  model={formData.backup_model}
+                  // The picker itself moves the model to the new vendor's default.
+                  onVendorChange={(v) => setFormData((prev) => ({ ...prev, backup_vendor: v }))}
+                  onModelChange={(m) => setFormData((prev) => ({ ...prev, backup_model: m }))}
+                  modelLabel="Backup Model"
+                  modelPlaceholder="Blank = retry with the primary model"
+                  vendorName="backup_vendor"
+                  modelName="backup_model"
+                />
+                <small className="text-body-secondary">Auto-failover: if the primary vendor/model fails after all retries, switches to this backup. Different vendor = cross-vendor failover.</small>
+              </div>
+
+              <div className="mb-3">
+                <CFormLabel>When this task finishes</CFormLabel>
+                <PostCompletionActionSelect
+                  value={postCompletion}
+                  onChange={setPostCompletion}
+                  currentTaskId={task?.id}
+                />
+                <small className="text-body-secondary">
+                  Optional follow-up: re-run another task or start a skill in the same repo. Cancelled
+                  tasks never trigger it; automatic chains stop after 3 hops.
+                </small>
+              </div>
+            </div>
           </div>
         </CForm>
       </CCardBody>
