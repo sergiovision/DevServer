@@ -180,7 +180,7 @@ docker compose -f docker-compose.host-worker.yml up -d --build
 # 2. Worker on the host (new terminal, repo root)
 cd apps/worker
 cp ../../config/.env.example .env     # already host-shaped — then edit it
-uv run uvicorn src.main:app --host 0.0.0.0 --port 8000
+uv run uvicorn src.main:app --host 127.0.0.1 --port 8000
 ```
 
 How the boundary is bridged (handled by the compose file):
@@ -260,7 +260,7 @@ Use **PowerShell** (not CMD) for everything below.
 
 ### Option A — Native (PowerShell, recommended for development)
 
-Prerequisites: **Node.js 22+**, **Python 3.14+**, **PostgreSQL 16+**, **uv**
+Prerequisites: **Node.js 22+**, **Python 3.14**, **PostgreSQL 16+**, **uv**
 ([install](https://docs.astral.sh/uv/)), and at least one agent CLI
 (e.g. `npm install -g @anthropic-ai/claude-code` then `claude login`).
 

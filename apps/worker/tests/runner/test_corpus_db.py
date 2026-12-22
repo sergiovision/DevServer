@@ -16,6 +16,7 @@ from sqlalchemy import text
 from models.base import async_session
 from services import corpus, embeddings, memory_facts
 
+from .. import golden
 from .support import seed_task
 
 pytestmark = pytest.mark.usefixtures("db_engine", "quiet_world")
@@ -171,3 +172,108 @@ async def test_fact_writes_are_secret_redacted(git_repo: Path) -> None:
         await memory_facts.record_fact(db, repo_id, "api", "token is", _SECRET)
         facts = await memory_facts.query_facts(db, repo_id)
     assert facts[0]["object"] == "[REDACTED:github_pat]"
+
+
+async def test_search_facts_without_a_model_matches_words(git_repo: Path) -> None:
+    repo_id = await _repo_id(git_repo)
+    async with async_session() as db:
+        await memory_facts.record_fact(db, repo_id, "linter", "is", "ruff")
+        await memory_facts.record_fact(db, repo_id, "entry", "is", "src/main.py")
+        hits = await memory_facts.search_facts(db, repo_id, "which linter do we use?")
+        fallback = await memory_facts.search_facts(db, repo_id, "zzz")
+    assert [h["object"] for h in hits] == ["ruff"]
+    assert len(fallback) == 2  # nothing matches: the newest facts
+
+
+# ── Hybrid search and index repair ──────────────────────────────────────────
+
+
+def _use_hash_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def embed(value: str) -> list[float]:
+        return golden.hash_embedding(value)
+
+    async def embed_batch(values: list[str]) -> list[list[float]]:
+        return [golden.hash_embedding(v) for v in values]
+
+    monkeypatch.setattr(embeddings, "embed", embed)
+    monkeypatch.setattr(embeddings, "embed_batch", embed_batch)
+
+
+# Feature: F-RAG-03
+async def test_files_indexed_without_a_model_are_embedded_later(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo_id = await _repo_id(git_repo)
+    (git_repo / "a.py").write_text("A = 1\n")
+    assert (await _ingest(repo_id, git_repo))["chunks_written"] == 1
+    # Still no model: re-indexing would only rewrite the same rows.
+    assert (await _ingest(repo_id, git_repo))["chunks_written"] == 0
+
+    _use_hash_model(monkeypatch)
+    assert (await _ingest(repo_id, git_repo))["chunks_written"] == 1
+    assert (await _ingest(repo_id, git_repo))["chunks_written"] == 0
+    assert await _paths(repo_id) == {"a.py"}
+
+
+# Feature: F-RAG-03
+async def test_interrupted_ingest_never_leaves_half_a_file(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo_id = await _repo_id(git_repo)
+    (git_repo / "big.py").write_text("x = 1  # filler\n" * 1000)
+    monkeypatch.setattr(corpus, "_EMBED_BATCH", 2)
+    calls = 0
+
+    async def dies_on_third(values: list[str]) -> list[None]:
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            raise RuntimeError("killed")
+        return [None] * len(values)
+
+    monkeypatch.setattr(embeddings, "embed_batch", dies_on_third)
+    assert (await _ingest(repo_id, git_repo))["ok"] is False
+    assert await _paths(repo_id) == set()  # so the next ingest picks it up
+
+
+# Feature: F-RAG-02
+async def test_cross_repo_search_ranks_all_repos_together(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use_hash_model(monkeypatch)
+    first = await _repo_id(git_repo)
+    async with async_session() as db:
+        second = (
+            await db.execute(
+                text(
+                    "INSERT INTO repos (name, gitea_url, gitea_owner, gitea_repo, clone_url) "
+                    "VALUES ('other', '', '', '', '') RETURNING id"
+                )
+            )
+        ).scalar_one()
+        await db.commit()
+    (git_repo / "a.py").write_text("def unrelated():\n    pass\n")
+    await _ingest(first, git_repo)
+    (git_repo / "a.py").write_text("def acquire_repo_lock():\n    pass\n")
+    await _ingest(second, git_repo)
+
+    async with async_session() as db:
+        hits = await corpus.search_repos(db, None, "acquire_repo_lock")
+        only_first = await corpus.search_repos(db, [first], "acquire_repo_lock")
+    assert (hits[0]["repo_name"], hits[0]["repo_id"]) == ("other", second)
+    assert {h["repo_id"] for h in only_first} == {first}
+
+
+# Feature: F-RAG-03
+async def test_failed_search_leaves_the_session_usable(git_repo: Path) -> None:
+    repo_id = await _repo_id(git_repo)
+    async with async_session() as db:
+        assert await corpus.search(db, repo_id, "x", language="\x00") == []
+        assert (await db.execute(text("SELECT 1"))).scalar_one() == 1
+
+
+# Feature: F-RAG-01
+async def test_agent_memory_has_no_approximate_index(db_engine) -> None:
+    async with async_session() as db:
+        index = await db.execute(text("SELECT to_regclass('idx_agent_memory_embedding')"))
+        assert index.scalar_one() is None

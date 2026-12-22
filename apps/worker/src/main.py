@@ -37,6 +37,7 @@ from routes.env_config import router as env_config_router
 from routes.health import router as health_router
 from routes.update_status import router as update_status_router
 from services import embeddings, night_cycle, telemetry
+from services.browser_guard import BrowserGuard
 from services.queue_consumer import start_consumer, stop_consumer
 from services.scheduler import start_scheduler, stop_scheduler
 from services.telegram_polling import start_polling, stop_polling
@@ -97,6 +98,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(BrowserGuard)
 app.include_router(health_router)
 app.include_router(enhanced_health_router)
 for module in (

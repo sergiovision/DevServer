@@ -6,7 +6,7 @@ per task on the **Vendor | Model | Billing** row of the task form.
 | Vendor | CLI | Notes |
 |---|---|---|
 | **Anthropic** | `claude` | Claude Code. The most exercised path. |
-| **Google** | `agy` | Antigravity CLI. Model names carry the effort level, e.g. `gemini-3.1-pro-high`. |
+| **Google** | `agy` | Antigravity CLI. Model names carry the effort level, e.g. `gemini-4-hydrogen-high` (default) or `gemini-4-carbon-high`. |
 | **OpenAI** | `codex` | |
 | **GLM** | `claude` | Zhipu — the real Claude binary pointed at Zhipu's Anthropic-compatible endpoint. |
 

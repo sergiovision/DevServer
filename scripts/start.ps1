@@ -53,14 +53,7 @@ function Invoke-Preflight {
 function Start-Worker {
     Write-Host "Starting worker ($Mode)..."
 
-    if (-not (Test-Path $VenvPy)) {
-        Write-Host '  Creating Python venv...'
-        if (Get-Command uv -ErrorAction SilentlyContinue) {
-            Push-Location $WorkerDir; try { & uv venv } finally { Pop-Location }
-        } else {
-            & python -m venv (Join-Path $WorkerDir '.venv')
-        }
-    }
+    Confirm-WorkerVenv
 
     # Install/refresh the worker package. Prefer uv; fall back to the venv's pip.
     if (Get-Command uv -ErrorAction SilentlyContinue) {
@@ -88,8 +81,10 @@ function Start-Worker {
     if ($Mode -eq 'dev') { $reload = ' --reload' }
 
     $env:PYTHONPATH = (Join-Path $WorkerDir 'src')
-    $inner = '"{0}" -m uvicorn src.main:app --host 0.0.0.0 --port {1} --app-dir "{2}"{3}' -f `
-        $VenvPy, $WorkerPort, $WorkerDir, $reload
+    # Loopback by default: the worker has no authentication.
+    $bind = if ($env:WORKER_BIND) { $env:WORKER_BIND } else { '127.0.0.1' }
+    $inner = '"{0}" -m uvicorn src.main:app --host {4} --port {1} --app-dir "{2}"{3}' -f `
+        $VenvPy, $WorkerPort, $WorkerDir, $reload, $bind
     $procId = Start-Detached -Inner $inner -WorkDir $WorkerDir -LogFile $WorkerLog
     Set-Content -LiteralPath (Join-Path $DsLogDir 'worker.pid') -Value $procId
     Write-Green "  Worker started (pid $procId) -> logs\worker.log"

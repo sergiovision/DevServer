@@ -19,7 +19,7 @@ from datetime import datetime
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from services import embeddings, secret_rules
+from services import embeddings, injection_scan, lexical, secret_rules
 from services.runner import store
 
 logger = logging.getLogger(__name__)
@@ -38,7 +38,8 @@ def _vector(vec: list[float] | None) -> str | None:
 
 
 def _redact(value: str) -> str:
-    return secret_rules.redact_secrets(value or "")[0]
+    """Drop invisible characters and secrets: facts replay in later prompts."""
+    return secret_rules.redact_secrets(injection_scan.scan_text(value or "").text)[0]
 
 
 async def record_fact(
@@ -233,25 +234,40 @@ async def timeline(
 async def search_facts(
     session: AsyncSession, repo_id: int, query: str, *, limit: int = 8
 ) -> list[dict]:
-    """Semantic search over current facts; the newest facts without a model."""
+    """Semantic search over current facts.
+
+    Facts stored without a vector sort last instead of disappearing. Without a
+    model the match is lexical, then simply the newest facts.
+    """
     emb = await embeddings.embed(query)
-    if emb is None:
-        return await query_facts(session, repo_id, limit=limit)
+    params: dict = {"rid": repo_id, "lim": limit}
+    match = ""
+    if emb is not None:
+        params["emb"] = _vector(emb)
+        order = "embedding <=> CAST(:emb AS vector) NULLS LAST, id DESC"
+    else:
+        params["q"] = lexical.or_query(query)
+        doc = "to_tsvector('english', concat_ws(' ', subject, predicate, object))"
+        tsq = "websearch_to_tsquery('english', :q)"
+        match = f"AND {doc} @@ {tsq} "
+        order = f"ts_rank_cd({doc}, {tsq}) DESC, id DESC"
     try:
         rows = (
             await session.execute(
                 text(
                     f"SELECT {_SELECT_COLS} FROM memory_facts "
-                    "WHERE repo_id = :rid AND valid_until IS NULL AND embedding IS NOT NULL "
-                    "ORDER BY embedding <=> CAST(:emb AS vector) LIMIT :lim"
+                    f"WHERE repo_id = :rid AND valid_until IS NULL {match}"
+                    f"ORDER BY {order} LIMIT :lim"
                 ),
-                {"rid": repo_id, "emb": _vector(emb), "lim": limit},
+                params,
             )
         ).fetchall()
     except Exception:
         logger.exception("search_facts failed (repo %s)", repo_id)
         await session.rollback()
         return []
+    if not rows and emb is None:
+        return await query_facts(session, repo_id, limit=limit)
     return [_row_to_fact(r) for r in rows]
 
 

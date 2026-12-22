@@ -1,11 +1,14 @@
 #!/usr/bin/env python
-"""Backfill agent_memory embeddings with the local model.
+"""Backfill embeddings with the local model: memories, facts and the corpus.
 
 Run after switching from the Voyage cloud API to local fastembed
 embeddings (services/embeddings.py). The dimension migration in
 001_initial.sql drops the old 1536-dim vectors, so every row needs a fresh
 768-dim embedding. This script regenerates embeddings for any row whose
 ``embedding`` is NULL.
+
+After changing EMBEDDING_MODEL run it with ``--all``: vectors of two models are
+not comparable, so rows embedded by the old one would be recalled at random.
 
 Idempotent and resumable — re-running only touches rows still missing a
 vector. Safe to run while the worker is live.
@@ -33,6 +36,38 @@ from services import embeddings  # noqa: E402
 
 _BATCH = 64
 
+# Every table with an ``embedding`` column, and the text its vector is made of.
+_TABLES = {
+    "agent_memory": "content",
+    "memory_facts": "concat_ws(' ', subject, predicate, object)",
+    "corpus_chunks": "content",
+}
+
+
+async def _reembed(conn: asyncpg.Connection, table: str, content: str, reembed_all: bool) -> int:
+    """Re-embed one table. Returns the number of rows left without a new vector."""
+    where = "" if reembed_all else "WHERE embedding IS NULL"
+    ids = [r["id"] for r in await conn.fetch(f"SELECT id FROM {table} {where} ORDER BY id")]
+    print(f"{table}: {len(ids)} row(s) to embed")
+    done = 0
+    for start in range(0, len(ids), _BATCH):
+        rows = await conn.fetch(
+            f"SELECT id, {content} AS content FROM {table} WHERE id = ANY($1::bigint[])",
+            ids[start : start + _BATCH],
+        )
+        vecs = await embeddings.embed_batch([r["content"] or "" for r in rows])
+        for row, vec in zip(rows, vecs, strict=True):
+            if vec is None:
+                continue
+            await conn.execute(
+                f"UPDATE {table} SET embedding = $1::vector WHERE id = $2",
+                str(list(vec)),
+                row["id"],
+            )
+            done += 1
+        print(f"  {min(start + _BATCH, len(ids))}/{len(ids)} processed", flush=True)
+    return len(ids) - done
+
 
 async def main(reembed_all: bool) -> None:
     dsn = settings.database_url
@@ -45,32 +80,15 @@ async def main(reembed_all: bool) -> None:
 
     conn = await asyncpg.connect(dsn)
     try:
-        where = "" if reembed_all else "WHERE embedding IS NULL"
-        rows = await conn.fetch(f"SELECT id, content FROM agent_memory {where} ORDER BY id")
-        total = len(rows)
-        if not total:
-            print("Nothing to re-embed.")
-            return
-        print(f"Re-embedding {total} row(s)...")
-
-        done = 0
-        for start in range(0, total, _BATCH):
-            chunk = rows[start : start + _BATCH]
-            vecs = await embeddings.embed_batch([r["content"] or "" for r in chunk])
-            for row, vec in zip(chunk, vecs, strict=False):
-                if vec is None:
-                    continue
-                await conn.execute(
-                    "UPDATE agent_memory SET embedding = $1::vector WHERE id = $2",
-                    str(list(vec)),
-                    row["id"],
-                )
-                done += 1
-            print(f"  {min(start + _BATCH, total)}/{total} processed", flush=True)
-
-        print(f"Done: {done}/{total} row(s) re-embedded.")
+        missing = 0
+        for table, content in _TABLES.items():
+            missing += await _reembed(conn, table, content, reembed_all)
     finally:
         await conn.close()
+    if missing:
+        print(f"{missing} row(s) could not be embedded; see the log above", file=sys.stderr)
+        sys.exit(1)
+    print("Done.")
 
 
 if __name__ == "__main__":

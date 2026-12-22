@@ -18,6 +18,7 @@ import {
   CProgress,
   CProgressBar,
 } from '@coreui/react-pro';
+import { SECRET_MASK, secretInputProps } from '@/lib/secret-mask';
 import { api, errorMessage, isApiError } from '@/lib/api-client';
 import { DatabaseConfigFields } from './DatabaseConfigFields';
 
@@ -323,7 +324,7 @@ export function SetupWizard({ deployMode = 'development' }: { deployMode?: strin
               value={values[f.key] || ''}
               onChange={(e) => handleChange(f.key, e.target.value)}
               placeholder={f.placeholder}
-              autoComplete="off"
+              {...secretInputProps}
             />
             <CButton
               color="secondary"
@@ -372,7 +373,7 @@ export function SetupWizard({ deployMode = 'development' }: { deployMode?: strin
         .filter((f) => values[f.key])
         .map((f) => ({
           label: f.label,
-          value: f.type === 'password' ? '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022' : values[f.key],
+          value: f.type === 'password' ? SECRET_MASK : values[f.key],
           key: f.key,
         })),
     }));

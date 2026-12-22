@@ -39,20 +39,7 @@ $VenvPy = Join-Path $WorkerDir '.venv\Scripts\python.exe'
 function Build-Worker {
     Write-Host 'Building worker...'
 
-    # Create venv if missing: prefer `uv venv` (project standard), else python -m venv.
-    if (-not (Test-Path $VenvPy)) {
-        Write-Host '  Creating Python venv...'
-        if (Get-Command uv -ErrorAction SilentlyContinue) {
-            Push-Location $WorkerDir
-            try { & uv venv } finally { Pop-Location }
-        } else {
-            & python -m venv (Join-Path $WorkerDir '.venv')
-        }
-        if (-not (Test-Path $VenvPy)) {
-            Write-Red 'Failed to create the worker venv.'
-            exit 1
-        }
-    }
+    Confirm-WorkerVenv
 
     # Install/refresh the worker package. Prefer uv (project standard); fall back
     # to the venv's `python -m pip`.

@@ -1,6 +1,7 @@
 import { query } from '@/lib/db';
 import { tryDbPage } from '@/lib/db-page';
 import { notFound } from 'next/navigation';
+import { maskRepoSecrets } from '@/lib/secret-mask';
 import type { Repo } from '@/lib/types';
 import { RepoForm } from '@/components/RepoForm';
 
@@ -46,7 +47,7 @@ export default async function RepoDetailPage({ params }: PageProps) {
         WHERE r.id = $1`,
       [repoId],
     );
-    return result.rows[0] ?? null;
+    return result.rows[0] ? maskRepoSecrets(result.rows[0]) : null;
   });
 
   if (!r.ok) return r.panel;

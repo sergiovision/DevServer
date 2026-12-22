@@ -2,7 +2,9 @@
 name = "devserver-worker"
 version = "0.1.0"
 description = "DevServer autonomous coding agent worker"
-requires-python = ">=3.14"
+# Capped: onnxruntime (via fastembed) ships no wheels for 3.15 yet, and without
+# the cap uv picks the newest interpreter on the machine and cannot resolve.
+requires-python = ">=3.14,<3.15"
 dependencies = [
     "fastapi>=0.143.0",
     "uvicorn[standard]>=0.54",

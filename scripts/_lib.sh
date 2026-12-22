@@ -51,6 +51,32 @@ case "$OS_NAME" in
   Linux)  IS_LINUX=1 ;;
 esac
 
+# ── Worker venv ───────────────────────────────────────────────────────────────
+# The one Python the worker runs on (requires-python in apps/worker/pyproject.toml).
+WORKER_PYTHON="3.14"
+
+# Make sure apps/worker/.venv exists and runs WORKER_PYTHON. A venv made by
+# another version cannot hold the worker's dependencies, so it is rebuilt.
+ensure_worker_venv() {
+  local venv="${WORKER_DIR}/.venv"
+  if [[ -d "$venv" ]]; then
+    if "${venv}/bin/python" -c "import sys; sys.exit('%d.%d' % sys.version_info[:2] != '${WORKER_PYTHON}')" 2>/dev/null; then
+      return 0
+    fi
+    yellow "  Rebuilding the worker venv: it does not run Python ${WORKER_PYTHON}."
+  else
+    echo "  Creating Python ${WORKER_PYTHON} venv..."
+  fi
+  if command -v uv >/dev/null 2>&1; then
+    (cd "${WORKER_DIR}" && uv venv --quiet --clear --python "${WORKER_PYTHON}")
+  elif command -v "python${WORKER_PYTHON}" >/dev/null 2>&1; then
+    "python${WORKER_PYTHON}" -m venv --clear "$venv"
+  else
+    red "Python ${WORKER_PYTHON} not found. Install it, or install uv (https://docs.astral.sh/uv), which downloads it."
+    return 1
+  fi
+}
+
 # ── Process / port helpers ────────────────────────────────────────────────────
 is_running() {
   local pid_file="$1"

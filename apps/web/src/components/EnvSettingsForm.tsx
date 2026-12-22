@@ -25,6 +25,7 @@ import {
   CSpinner,
   CBadge,
 } from '@coreui/react-pro';
+import { secretInputProps } from '@/lib/secret-mask';
 import { api, isApiError } from '@/lib/api-client';
 
 interface EnvVar {
@@ -228,7 +229,7 @@ export function EnvSettingsForm({ activeGroup, onGroups }: EnvSettingsFormProps)
               value={draft[v.key] || ''}
               onChange={(e) => handleChange(v.key, e.target.value)}
               className={isChanged ? 'border-warning' : ''}
-              autoComplete="off"
+              {...secretInputProps}
             />
             <CButton
               color="secondary"

@@ -20,7 +20,7 @@ export interface Repo {
   claude_allowed_tools: string | null;
   max_retries: number;
   timeout_minutes: number;
-  gitea_token: string;
+  gitea_token: string; // masked (lib/secret-mask.ts) in everything sent to the browser
   // 'local' = a folder on the worker host (path stored in gitea_url, the
   // "Local Root Folder"): no clone URL, no token, no push, no PR.
   provider: 'gitea' | 'github' | 'local';

@@ -20,6 +20,7 @@ import type { Repo } from '@/lib/types';
 import { ModelCombobox } from '@/components/ModelCombobox';
 import { defaultModelFor } from '@/lib/agent-vendors';
 import { useAgentRegistry } from '@/lib/use-agent-registry';
+import { secretInputProps } from '@/lib/secret-mask';
 import { api, errorMessage } from '@/lib/api-client';
 
 interface RepoFormProps {
@@ -227,6 +228,7 @@ export function RepoForm({ repo }: RepoFormProps) {
               <CFormInput
                 name="gitea_token"
                 type="password"
+                {...secretInputProps}
                 value={isLocal ? '' : formData.gitea_token}
                 onChange={handleChange}
                 placeholder={isLocal ? '' : formData.provider === 'github' ? 'ghp_… (repo scope)' : 'API token'}

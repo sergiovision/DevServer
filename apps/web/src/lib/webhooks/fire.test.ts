@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createWebhookHandler } from './handler';
+import { createWebhookHandler, MAX_WEBHOOK_BYTES } from './handler';
 import { signBody } from './signature';
 import type { FiredTask, WebhookStore, WebhookTaskRequest, WebhookTrigger } from './fire';
 
@@ -114,6 +114,27 @@ describe('POST /api/webhooks/[token]', () => {
     const store = new FakeWebhookStore(makeTrigger({ secret: null }));
     const res = await callHandler(store, body, signBody(body, ''));
     assert.equal(res.status, 401);
+  });
+});
+
+// Feature: F-SEC-04
+describe('webhook body limit', () => {
+  it('stops reading an oversized body, declared or not', async () => {
+    const handler = createWebhookHandler({} as never); // the store is never reached
+    const context = { params: Promise.resolve({ token: 't' }) };
+    const url = 'http://localhost/api/webhooks/t';
+    const declared = new Request(url, {
+      method: 'POST', body: 'x', headers: { 'content-length': String(MAX_WEBHOOK_BYTES + 1) },
+    });
+    assert.equal((await handler(declared, context)).status, 413);
+
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) { pulled += 1; controller.enqueue(new Uint8Array(1024 * 1024)); },
+    });
+    const streamed = new Request(url, { method: 'POST', body: endless, duplex: 'half' } as RequestInit);
+    assert.equal((await handler(streamed, context)).status, 413);
+    assert.ok(pulled < 10);
   });
 });
 

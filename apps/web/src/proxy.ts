@@ -1,14 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isForgedRequest, isStaticAsset } from '@/lib/request-guard';
 
 /**
- * Two request guards, in order:
+ * Three request guards, in order:
+ *
+ * 0. **Cross-site guard** (`lib/request-guard.ts`): a state-changing `/api/*`
+ *    call made by another site's page is refused with 403, login or not.
+ *    `DEVSERVER_ALLOWED_ORIGINS` lists extra trusted origins.
  *
  * 1. **Opt-in admin auth** (`DEVSERVER_ADMIN_TOKEN`). Unset = no gate, the
  *    historical behaviour. When set, every page and `/api/*` route requires the
  *    token, presented as `Authorization: Bearer <token>`, an
  *    `X-DevServer-Admin-Token` header, or the `devserver_admin` cookie. The
  *    browser gets the cookie by opening any dashboard URL once with
- *    `?admin_token=<token>`; the middleware sets an httpOnly, SameSite=Strict
+ *    `?admin_token=<token>`; the proxy sets an httpOnly, SameSite=Strict
  *    cookie (holding the token's SHA-256, not the token) and redirects to the
  *    same URL without the parameter. Exempt — they carry their own auth or
  *    must stay reachable: the A2A gateway (`/api/a2a`, `/api/a2a/*`, bearer
@@ -16,8 +21,8 @@ import { NextRequest, NextResponse } from 'next/server';
  *    (`/api/webhooks/*`, HMAC), and the health probes (`/api/health`,
  *    `/api/ready`).
  *
- *    Not covered: the WebSocket relay at `/api/ws` is upgraded by `server.ts`
- *    before Next.js (and this middleware) sees the request.
+ *    The WebSocket relay at `/api/ws` is upgraded by `server.ts` before Next.js
+ *    sees the request; it asks `/api/ws-auth` first, which passes through here.
  *
  * 2. **First-boot guard**: redirects to /setup when the instance has not been
  *    configured yet. Detection uses a lightweight cookie check so we never
@@ -40,8 +45,7 @@ function isAdminExempt(pathname: string): boolean {
     pathname.startsWith('/.well-known/') ||
     pathname.startsWith('/_next/') ||
     pathname.startsWith('/favicon') ||
-    // Static assets (icons, images) — never under /api.
-    (!pathname.startsWith('/api/') && pathname.includes('.'))
+    isStaticAsset(pathname)
   );
 }
 
@@ -113,8 +117,26 @@ async function adminGate(
   );
 }
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  if (
+    isForgedRequest(
+      request.method,
+      pathname,
+      request.headers,
+      process.env.DEVSERVER_ALLOWED_ORIGINS,
+    )
+  ) {
+    console.warn(
+      `[security] blocked cross-site ${request.method} ${pathname} ` +
+        `(origin=${request.headers.get('origin')})`,
+    );
+    return NextResponse.json(
+      { error: 'Cross-site request blocked. See DEVSERVER_ALLOWED_ORIGINS.' },
+      { status: 403 },
+    );
+  }
 
   const adminToken = (process.env.DEVSERVER_ADMIN_TOKEN || '').trim();
   if (adminToken) {

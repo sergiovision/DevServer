@@ -111,6 +111,13 @@ does not replace it.
 | F-PCA-07 | `PATCH /api/tasks/[id]` validates the action (400 on invalid, self-reference, missing target) | apps/web/src/app/api/tasks/[id]/route.ts | docs |
 | F-PCA-08 | An enqueue not marked `X-DevServer-Triggered` clears the stale `triggered_by_task_id` link; skill/research tasks fire their action too | apps/web/src/app/api/tasks/[id]/enqueue/route.ts, apps/worker/src/services/skill_runner.py | docs |
 
+## Model registry
+
+| ID | Behaviour | Source | Layer |
+|---|---|---|---|
+| F-MODEL-01 | The Google and OpenAI pickers offer only slugs the pinned CLI serves; every retired slug is remapped to a current one at spawn | apps/worker/src/services/agent_backends.py | worker |
+| F-MODEL-02 | Migration 005 rewrites stored retired Google models (live tasks, templates, repos, A2A peers, subscription System LLM), leaves finished tasks and other vendors alone, and is idempotent | database/migrations/005_model_renames.sql | db |
+
 ## Release check (B3)
 
 | ID | Behaviour | Source | Layer |
@@ -182,3 +189,25 @@ does not replace it.
 | F-IDEA-03 | `planMove` re-parents into another folder or root (`null`) and renumbers the source folder | apps/web/src/lib/idea-tree.ts | web-lib |
 | F-IDEA-04 | `canMoveUnder` and `planMove` refuse drops onto a node itself or into its own subtree | apps/web/src/lib/idea-tree.ts | web-lib |
 | F-IDEA-05 | `appendSortOrder` places a new idea after its siblings, including legacy all-zero rows | apps/web/src/lib/idea-tree.ts | web-lib |
+
+## Security
+
+| ID | Behaviour | Source | Layer |
+|---|---|---|---|
+| F-SEC-01 | State-changing requests and WebSockets from another site's page are refused, by the web tier and by the worker; only real asset paths skip the admin gate | apps/web/src/lib/request-guard.ts, apps/worker/src/services/browser_guard.py | web-lib |
+| F-SEC-02 | The live-updates WebSocket follows the page's host unless a non-loopback URL is configured | apps/web/src/lib/ws-url.ts | web-lib |
+| F-SEC-03 | Stored secrets reach the browser only as a mask; sending the mask back keeps the stored value, and it is never tested against another server | apps/worker/src/routes/env_config.py, apps/web/src/lib/secret-mask.ts | worker |
+| F-SEC-04 | Webhook bodies over 5 MB are refused without being read to the end | apps/web/src/lib/webhooks/handler.ts | web-lib |
+| F-SEC-05 | `.env` writes accept known settings only, refuse line breaks and quote values so a shell reads them as data | apps/worker/src/routes/env_config.py | worker |
+| F-SEC-06 | API keys and tokens are masked in log lines | apps/worker/src/services/log_redaction.py | worker |
+| F-SEC-07 | Recalled memory is fenced as untrusted evidence and the task title stays on one line | apps/worker/src/services/runner/prompt.py | worker |
+
+## Recall (RAG) and golden sets
+
+| ID | Behaviour | Source | Layer |
+|---|---|---|---|
+| F-RAG-01 | Memory recall does not fall below its golden baseline, with and without an embedding model | apps/worker/src/services/memory.py | worker |
+| F-RAG-02 | Code and doc search does not fall below its golden baseline, and ranks several repos together | apps/worker/src/services/corpus.py | worker |
+| F-RAG-03 | Model outages, wrong models and interrupted jobs never leave files silently unsearchable | apps/worker/src/services/corpus.py, apps/worker/src/services/embeddings.py | worker |
+| F-EVAL-01 | Python and TypeScript secret redaction agree on every golden case; every rule has one | apps/worker/src/services/secret_rules.py, apps/web/src/lib/a2a/redact.ts | worker |
+| F-EVAL-02 | Every error-classifier rule is reachable and has a golden case | apps/worker/src/services/error_classifier.py | worker |

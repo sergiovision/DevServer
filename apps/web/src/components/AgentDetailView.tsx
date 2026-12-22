@@ -12,6 +12,7 @@ import {
 import { AgentLog } from './AgentLog';
 import type { Task, TaskEvent } from '@/lib/types';
 import { useAssistantPageContext } from './AssistantProvider';
+import { liveUpdatesUrl } from '@/lib/ws-url';
 import { api } from '@/lib/api-client';
 
 interface AgentDetailViewProps {
@@ -31,7 +32,7 @@ export function AgentDetailView({ task, events: initialEvents }: AgentDetailView
   const [events, setEvents] = useState<TaskEvent[]>(initialEvents);
 
   useEffect(() => {
-    const wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:3200/api/ws';
+    const wsUrl = liveUpdatesUrl();
     const ws = new WebSocket(wsUrl);
 
     ws.onopen = () => {

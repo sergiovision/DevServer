@@ -60,7 +60,7 @@ RULES: list[_Rule] = [
     _Rule(
         key="python.syntax_error",
         pattern=re.compile(
-            r"^\s*File \"([^\"]+)\", line (\d+)\s*\n.*?\n\s*SyntaxError: (.+)$", re.M
+            r"^\s*File \"([^\"]+)\", line (\d+)\s*\n(?:.*\n){1,2}?\s*SyntaxError: (.+)$", re.M
         ),
         hint_template="Python SyntaxError in {g0} line {g1}: {g2}. Fix the exact line; do not rewrite the file.",
     ),
@@ -106,15 +106,15 @@ RULES: list[_Rule] = [
         hint_template="TypeScript {g3} at {g0}:{g1}:{g2}: {g4}. Fix the exact diagnostic; don't disable the check.",
     ),
     _Rule(
+        key="node.module_not_found",
+        pattern=re.compile(r"Error: Cannot find module ['\"]([^'\"]+)['\"]", re.M),
+        hint_template="Node.js cannot find module '{g0}'. Run the project's install step or correct the import path.",
+    ),
+    _Rule(
         key="ts.cannot_find_module",
         pattern=re.compile(r"Cannot find module ['\"]([^'\"]+)['\"]", re.M),
         hint_template="TypeScript cannot resolve module '{g0}'. "
         "Check tsconfig paths, verify the import specifier, or add the dep in package.json.",
-    ),
-    _Rule(
-        key="node.module_not_found",
-        pattern=re.compile(r"Error: Cannot find module ['\"]([^'\"]+)['\"]", re.M),
-        hint_template="Node.js cannot find module '{g0}'. Run the project's install step or correct the import path.",
     ),
     _Rule(
         key="jest.test_failure",
@@ -128,16 +128,16 @@ RULES: list[_Rule] = [
     ),
     # ─── .NET / C# ───
     _Rule(
-        key="dotnet.build_error",
-        pattern=re.compile(r"([^(\s:]+)\((\d+),(\d+)\): error (CS\d+): (.+?) \[", re.M),
-        hint_template="C# {g3} in {g0} ({g1},{g2}): {g4}. Fix the exact diagnostic before rebuilding.",
-    ),
-    _Rule(
         key="dotnet.missing_type",
         pattern=re.compile(
             r"error CS0246: The type or namespace name '([^']+)' could not be found", re.M
         ),
         hint_template="C# cannot find type/namespace '{g0}'. Verify the using directive and project references.",
+    ),
+    _Rule(
+        key="dotnet.build_error",
+        pattern=re.compile(r"([^(\s:]+)\((\d+),(\d+)\): error (CS\d+): (.+?) \[", re.M),
+        hint_template="C# {g3} in {g0} ({g1},{g2}): {g4}. Fix the exact diagnostic before rebuilding.",
     ),
     _Rule(
         key="dotnet.test_failure",

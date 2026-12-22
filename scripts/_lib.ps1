@@ -55,6 +55,34 @@ $WebPort    = if ($env:WEB_PORT)    { [int]$env:WEB_PORT }
 # Export so `npm run dev` / `node server.js` bind to it.
 $env:WEB_PORT = "$WebPort"
 
+# ── Worker venv ───────────────────────────────────────────────────────────────
+# The one Python the worker runs on (requires-python in apps/worker/pyproject.toml).
+$WorkerPython = '3.14'
+
+# Make sure apps\worker\.venv exists and runs $WorkerPython. A venv made by
+# another version cannot hold the worker's dependencies, so it is rebuilt.
+function Confirm-WorkerVenv {
+    $venv = Join-Path $WorkerDir '.venv'
+    $venvPy = Join-Path $venv 'Scripts\python.exe'
+    if (Test-Path $venvPy) {
+        $current = & $venvPy -c "import sys; print('%d.%d' % sys.version_info[:2])"
+        if ($current -eq $WorkerPython) { return }
+        Write-Yellow "  Rebuilding the worker venv: it does not run Python $WorkerPython."
+    } else {
+        Write-Host "  Creating Python $WorkerPython venv..."
+    }
+    if (Get-Command uv -ErrorAction SilentlyContinue) {
+        Push-Location $WorkerDir
+        try { & uv venv --quiet --clear --python $WorkerPython } finally { Pop-Location }
+    } else {
+        & py "-$WorkerPython" -m venv --clear $venv
+    }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Red "Failed to create the worker venv with Python $WorkerPython."
+        exit 1
+    }
+}
+
 # ── Mode parsing ──────────────────────────────────────────────────────────────
 function Get-Mode {
     param([string[]]$ArgList)

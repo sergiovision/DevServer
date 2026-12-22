@@ -29,15 +29,7 @@ MODE="$(parse_mode "$@")"
 build_worker() {
   echo "Building worker..."
 
-  # Create venv if missing: prefer `uv venv` (project standard), else python3 -m venv.
-  if [[ ! -f "${WORKER_DIR}/.venv/bin/activate" ]]; then
-    echo "  Creating Python venv..."
-    if command -v uv >/dev/null 2>&1; then
-      (cd "${WORKER_DIR}" && uv venv)
-    else
-      python3 -m venv "${WORKER_DIR}/.venv"
-    fi
-  fi
+  ensure_worker_venv
 
   # Install/refresh the worker package. Never call `.venv/bin/pip` directly: its
   # shebang hardcodes the venv's original absolute path, so a moved/copied
@@ -51,7 +43,7 @@ build_worker() {
   else
     "${WORKER_DIR}/.venv/bin/python" -m ensurepip --upgrade >/dev/null 2>&1 || {
       red "Neither uv nor pip is available in the worker venv."
-      red "Install uv (https://docs.astral.sh/uv/) or recreate the venv with 'python3 -m venv'."
+      red "Install uv (https://docs.astral.sh/uv/) or delete apps/worker/.venv and run this again."
       exit 1
     }
     "${WORKER_DIR}/.venv/bin/python" -m pip install -q -e "${WORKER_DIR}"

@@ -236,6 +236,9 @@ services:
       # Port the Next.js server binds to inside the container.
       WEB_PORT: ${WEB_PORT:-3200}
       # Public URLs for browser clients
+      # Opt-in dashboard login and extra trusted origins (config/.env.example).
+      DEVSERVER_ADMIN_TOKEN: ${DEVSERVER_ADMIN_TOKEN:-}
+      DEVSERVER_ALLOWED_ORIGINS: ${DEVSERVER_ALLOWED_ORIGINS:-}
       NEXT_PUBLIC_WS_URL:  ${NEXT_PUBLIC_WS_URL:-ws://localhost:3200/api/ws}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3200/api}
     ports:

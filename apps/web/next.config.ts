@@ -17,6 +17,7 @@ const deployMode = process.env.DEPLOY_MODE
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
   // Emit `.next/standalone/` — the app plus only the node_modules the build
   // actually traced. The Docker runtime stage copies that instead of the full
   // dependency tree (hundreds of MB of CoreUI Pro / chart.js / mermaid source).
@@ -67,6 +68,26 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_VERSION: `${versionString}.${deployMode}`,
     NEXT_PUBLIC_HOSTNAME: hostname(),
     NEXT_PUBLIC_USER: userInfo().username,
+  },
+  // Browser-side hardening for every response. The CSP covers framing, plugins,
+  // <base> and form targets only; scripts and styles stay unrestricted because
+  // Next.js and CoreUI inject inline ones.
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Referrer-Policy', value: 'same-origin' },
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+          {
+            key: 'Content-Security-Policy',
+            value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
+          },
+        ],
+      },
+    ];
   },
   // A2A agent discovery. The protocol mandates the RFC 8615 well-known path;
   // the handler lives with the rest of the gateway under app/api/a2a/.

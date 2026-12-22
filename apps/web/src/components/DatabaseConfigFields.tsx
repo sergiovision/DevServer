@@ -16,6 +16,7 @@ import {
   CCol,
   CSpinner,
 } from '@coreui/react-pro';
+import { secretInputProps } from '@/lib/secret-mask';
 import { api, errorMessage, isApiError } from '@/lib/api-client';
 
 interface DbTestResult {
@@ -313,7 +314,7 @@ export function DatabaseConfigFields({ deployMode, values, onChange }: FieldsPro
                 type={showPw ? 'text' : 'password'}
                 value={values.PGPASSWORD || ''}
                 onChange={(e) => setField('PGPASSWORD', e.target.value)}
-                autoComplete="off"
+                {...secretInputProps}
               />
               <CButton color="secondary" variant="outline" size="sm" onClick={() => setShowPw((s) => !s)}>
                 {showPw ? 'Hide' : 'Show'}

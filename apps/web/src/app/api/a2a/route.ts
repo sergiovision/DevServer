@@ -50,7 +50,7 @@ import {
  *
  * This is the only externally-reachable execution surface in DevServer. It is
  * deliberately in the Next.js tier rather than the worker: the worker has no
- * authentication on any route and serves `/internal/env` (cleartext secrets)
+ * authentication on any route and serves `/internal/env` (the configuration)
  * from the same flat namespace, so it must never be exposed. Next.js is also
  * where `enqueueTask` lives — the sole legal producer for the pgqueuer table.
  *

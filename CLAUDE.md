@@ -38,7 +38,8 @@ apps/worker/         FastAPI worker + PgQueuer consumer
   scripts/           one-off maintenance (reembed_memory.py)
 apps/mcp-memory/     stdio MCP server: task-control lane for an interactive CLI
 database/migrations/ 001_initial.sql, 002_external_import.sql, 003_a2a.sql,
-                     004_post_completion_action.sql (all idempotent)
+                     004_post_completion_action.sql,
+                     005_model_renames.sql (all idempotent)
 config/.env.example  env template — copy to repo-root .env
 docker/              Dockerfile, compose files, first-start bootstrap
 scripts/             lifecycle, setup, migration, backup, service scripts,
@@ -61,7 +62,7 @@ cp config/.env.example .env           # fill in credentials
 
 By hand:
 ```bash
-cd apps/worker && uv run uvicorn src.main:app --host 0.0.0.0 --port 8000
+cd apps/worker && uv run uvicorn src.main:app --host 127.0.0.1 --port 8000
 cd apps/web && npm run dev            # http://localhost:3200
 ```
 
@@ -176,6 +177,20 @@ must come **last**.
   `pgqueuer`; it calls back via `services/queue_bridge.enqueue_via_web(task_id)`
   (`POST /api/tasks/{id}/enqueue`), so worker-initiated enqueues need the web
   tier running.
+- **Cross-site guard**: state-changing `/api/*` calls and `/api/ws` handshakes
+  from another site's page get 403 (`lib/request-guard.ts`; extra origins in
+  `DEVSERVER_ALLOWED_ORIGINS`); the worker does the same
+  (`services/browser_guard.py`). `server.ts` authorises WebSockets by replaying
+  the handshake against `/api/ws-auth`.
+- **Secrets never reach the browser**: `/internal/env` and `/api/repos` return
+  `SECRET_MASK` for a set secret, and the mask sent back means "unchanged"
+  (`routes/env_config.py` ↔ `lib/secret-mask.ts`, keep in sync). A new query
+  that returns `repos` rows goes through `maskRepoSecrets`.
+- **Golden sets** (`apps/worker/tests/golden.py`, cases in
+  `tests/fixtures/golden/`): recall quality with baselines, secret redaction
+  (shared with the TS port), error classification. Add a case with every new
+  rule; never lower a baseline to make a run pass.
+  `DEVSERVER_GOLDEN_REAL_MODEL=1` scores recall with the real model.
 - **The worker has no general authentication.** Everything under `/internal`
   is trusted; only the Ask Agent action path checks `INTERNAL_API_TOKEN`
   (`X-Internal-Token`). Never expose port 8000 — compose binds it to
@@ -369,14 +384,15 @@ secret), UI `/webhooks`. Tested via an injected fake store (`npm test`).
 ### Memory and knowledge base
 - `services/embeddings.py` — fastembed, `EMBEDDING_MODEL` (default
   `BAAI/bge-base-en-v1.5`, **768-dim — must match the vector columns**).
-  Backfill: `apps/worker/scripts/reembed_memory.py`.
+  Backfill: `apps/worker/scripts/reembed_memory.py`
+  (`--all` after changing the model; no fallback to another model).
 - `services/memory.py` — `agent_memory` storage/recall: hybrid recall,
   decay + archive (`memory_archive` scheduler job), decisions, iterative
   multi-hop recall (opt-in).
 - `services/repo_kb.py` — `RepoMemory(session, repo_id)`, the per-repo seam:
   recall, transcript drawers, wake digest (`repo_memory` table).
 - `services/memory_facts.py` — temporal facts (`memory_facts`, supersession).
-- `services/corpus.py` — semantic search over repo files (`corpus_chunks`,
+- `services/corpus.py` — semantic search over repo files (hybrid like memory recall, `corpus_chunks`,
   content-addressed by `file_sha`, exact cosine scan by design — no ivfflat).
 - Worker routes: `routes/memory_kb.py` (agent memory lanes, repo-map
   drill-down, `/internal/repos/{id}/corpus/{search,stats,ingest}`).
@@ -402,7 +418,7 @@ on all but one instance; 409s back off via `_CONFLICT_BACKOFF`.
 ### A2A gateway (`003_a2a.sql`)
 DevServer as an A2A 1.0 peer, **in the Next.js tier only** (the worker is
 unauthenticated). `/.well-known/agent-card.json` (rewrite in `next.config.ts`
-→ `/api/a2a/card`; `middleware.ts` skips `/.well-known/`), JSON-RPC at
+→ `/api/a2a/card`; `proxy.ts` skips `/.well-known/`), JSON-RPC at
 `POST /api/a2a` (streaming methods return SSE from the same route), admin CRUD
 `/api/a2a-peers`, UI `/a2a` (`components/A2APeersView.tsx`).
 `apps/web/src/lib/a2a/`: `protocol.ts` (wire format is lowercase kebab —

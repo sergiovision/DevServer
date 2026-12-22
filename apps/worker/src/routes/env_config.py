@@ -8,6 +8,7 @@ import asyncio
 import os
 import re
 from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -326,6 +327,72 @@ ENV_SCHEMA: list[dict] = [
 ]
 
 
+# ─── Secrets never leave the worker ───────────────────────────────────────
+
+#: Shown instead of a stored secret. Sent back unchanged it means "keep the
+#: stored value", so the forms can save without ever having seen it.
+#: Mirrored in apps/web/src/lib/secret-mask.ts.
+SECRET_MASK = "\u2022" * 8
+
+_SCHEMA_BY_KEY = {s["key"]: s for s in ENV_SCHEMA}
+
+
+def _stored(key: str) -> str:
+    """The value in effect: the .env file, else the process environment."""
+    return _parse_env_file().get(key, "") or os.environ.get(key, "")
+
+
+def _masked(key: str, value: str) -> str:
+    """``value`` as the API may show it."""
+    if not value or not _SCHEMA_BY_KEY[key]["secret"]:
+        return value
+    if key != "DATABASE_URL":
+        return SECRET_MASK
+    # Only the password is secret; host and database stay readable.
+    try:
+        password = urlsplit(value).password
+    except ValueError:
+        return SECRET_MASK
+    return value.replace(f":{password}@", f":{SECRET_MASK}@", 1) if password else value
+
+
+def _resolve_updates(variables: dict[str, str]) -> dict[str, str]:
+    """Validate a save and drop or fill in the masked secrets.
+
+    Raises ``ValueError`` with a message for the operator. Only known settings
+    are accepted, and no control characters: a line break inside a value would
+    add a second variable to the file.
+    """
+    updates: dict[str, str] = {}
+    for key, value in variables.items():
+        if key not in _SCHEMA_BY_KEY:
+            raise ValueError(f"Unknown setting: {key}")
+        if any(ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ValueError(f"{key} contains a line break or another control character")
+        if key == "DATABASE_URL":
+            value = value.replace(quote(SECRET_MASK), SECRET_MASK)
+            if SECRET_MASK in value:
+                new = variables.get("PGPASSWORD", SECRET_MASK)
+                password = _stored_password() if new == SECRET_MASK else new
+                value = value.replace(SECRET_MASK, quote(password, safe=""))
+        elif value == SECRET_MASK:
+            continue
+        if SECRET_MASK[0] in value:
+            raise ValueError(f"{key}: clear the field before typing a new value")
+        updates[key] = value
+    return updates
+
+
+def _stored_password() -> str:
+    """The database password in use, whichever way it is configured."""
+    if password := _stored("PGPASSWORD"):
+        return password
+    try:
+        return unquote(urlsplit(_stored("DATABASE_URL")).password or "")
+    except ValueError:
+        return ""
+
+
 # ─── File I/O helpers ─────────────────────────────────────────────────────
 
 
@@ -349,12 +416,38 @@ def _parse_env_file() -> dict[str, str]:
     return result
 
 
+# Characters no shell gives a meaning to, plus plain ``${NAME}`` references.
+_BARE_VALUE = re.compile(r"(?:[\w./:@%+=,~-]|\$\{[A-Z_][A-Z0-9_]*\})*")
+
+
+def _env_line(key: str, value: str) -> str:
+    """``KEY=value``, quoted so that a shell reads it as data.
+
+    ``scripts/_lib.sh`` *sources* this file, so an unquoted ``$(…)`` or ``;``
+    would run as a command on the next start. Raises ``ValueError`` for the one
+    value that no quoting style makes safe for every reader of the file.
+    """
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+        value = value[1:-1]
+    if _BARE_VALUE.fullmatch(value):
+        return f"{key}={value}"
+    if _BARE_VALUE.fullmatch(value.replace(" ", "")):
+        return f'{key}="{value}"'
+    if "'" in value:
+        raise ValueError(f"{key} mixes a single quote with other special characters")
+    return f"{key}='{value}'"
+
+
 def _write_env_file(updates: dict[str, str]) -> None:
-    """Update .env file in-place, preserving comments and structure."""
+    """Update .env file in-place, preserving comments and structure.
+
+    Unchanged values keep their line as it is, whatever its quoting.
+    """
+    current = _parse_env_file()
+    lines = {k: _env_line(k, v) for k, v in updates.items() if current.get(k) != v}
     if not _ENV_PATH.exists():
-        lines = [f"{k}={v}" for k, v in updates.items()]
-        _ENV_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        return
+        # Created empty and private first: it is about to hold credentials.
+        _ENV_PATH.touch(mode=0o600)
 
     original = _ENV_PATH.read_text(encoding="utf-8")
     new_lines: list[str] = []
@@ -366,22 +459,14 @@ def _write_env_file(updates: dict[str, str]) -> None:
             match = re.match(r"^([A-Z_][A-Z0-9_]*)=", stripped)
             if match:
                 key = match.group(1)
-                if key in updates:
-                    val = updates[key]
-                    # Quote values that contain spaces
-                    if " " in val and not (val.startswith('"') and val.endswith('"')):
-                        val = f'"{val}"'
-                    new_lines.append(f"{key}={val}")
+                if key in lines:
+                    new_lines.append(lines[key])
                     updated_keys.add(key)
                     continue
         new_lines.append(line)
 
     # Append any new keys not already in the file
-    for key, value in updates.items():
-        if key not in updated_keys:
-            if " " in value and not (value.startswith('"') and value.endswith('"')):
-                value = f'"{value}"'
-            new_lines.append(f"{key}={value}")
+    new_lines.extend(line for key, line in lines.items() if key not in updated_keys)
 
     _ENV_PATH.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
 
@@ -396,6 +481,8 @@ class EnvUpdateRequest(BaseModel):
 @router.get("/env")
 async def get_env():
     """Return all env variables with their current values and metadata.
+
+    Secrets are masked (:data:`SECRET_MASK`); a set one still shows as set.
 
     The .env FILE is only one of the two ways this worker is configured, and
     in Docker it is the one that does not exist: compose delivers everything
@@ -420,7 +507,7 @@ async def get_env():
         variables.append(
             {
                 **schema,
-                "value": value,
+                "value": _masked(key, value),
                 "source": "file" if file_value else ("env" if env_value else ""),
             }
         )
@@ -443,8 +530,11 @@ async def update_env(req: EnvUpdateRequest):
     needs to say so rather than imply the switch took.
     """
     try:
+        updates = _resolve_updates(req.variables)
         _ENV_PATH.parent.mkdir(parents=True, exist_ok=True)
-        _write_env_file(req.variables)
+        _write_env_file(updates)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
     except OSError as e:
         # Was a bare 500 with a stack trace, which the wizard rendered as the
         # unhelpful "Failed to save configuration".
@@ -462,10 +552,10 @@ async def update_env(req: EnvUpdateRequest):
             ),
         ) from e
 
-    shadowed = [k for k in req.variables if os.environ.get(k)]
+    shadowed = [k for k in updates if os.environ.get(k)]
     return {
         "success": True,
-        "updated": list(req.variables.keys()),
+        "updated": list(updates),
         "env_path": str(_ENV_PATH),
         "shadowed_by_environment": shadowed,
     }
@@ -529,6 +619,23 @@ def _probe_targets(req: DbTestRequest) -> list[tuple[str, int]]:
     return [t for t in targets if not (t in seen or seen.add(t))]
 
 
+def _test_password(req: DbTestRequest) -> str:
+    """The password to probe with; raises ``ValueError`` when it must be retyped.
+
+    A masked password stands for the stored one. That one is only ever sent to
+    the server it belongs to — otherwise "test this host" would hand it over to
+    any host named in the request.
+    """
+    if req.password != SECRET_MASK:
+        return req.password or ""
+    ours = {_stored("PGHOST"), _stored("PGHOST_CONTAINER"), "postgres", "host.docker.internal"}
+    ours |= _LOOPBACK_HOSTS
+    asked = {h.strip() for h in (req.host, req.container_host) if h}
+    if not asked <= ours:
+        raise ValueError("Type the password to test a different server.")
+    return _stored_password()
+
+
 @router.post("/env/test-db")
 async def test_db(req: DbTestRequest):
     """Attempt a PostgreSQL connection with the given (unsaved) credentials.
@@ -561,6 +668,10 @@ async def test_db(req: DbTestRequest):
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
+    try:
+        password = _test_password(req)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
     targets = _probe_targets(req)
     first_error = ""
     for host, port in targets:
@@ -569,7 +680,7 @@ async def test_db(req: DbTestRequest):
                 host=host,
                 port=port,
                 user=req.user or "devserver",
-                password=req.password or "",
+                password=password,
                 database=req.database or "devserver",
             )
             return {"ok": True, "version": version, "target": f"{host}:{port}"}

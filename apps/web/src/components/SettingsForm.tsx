@@ -28,6 +28,7 @@ import {
   vendorOptions,
 } from '@/lib/agent-vendors';
 import { useAgentRegistry } from '@/lib/use-agent-registry';
+import { secretInputProps } from '@/lib/secret-mask';
 import { api, isApiError } from '@/lib/api-client';
 import type { SettingsSection } from '@/lib/settings-areas';
 import { ModelCombobox } from './ModelCombobox';
@@ -443,7 +444,7 @@ function ConfluenceSettingsCard() {
               <CFormLabel className="mb-1">API Token / PAT</CFormLabel>
               <CFormInput
                 type="password"
-                autoComplete="off"
+                {...secretInputProps}
                 value={token}
                 disabled={!loaded}
                 onChange={(e) => setToken(e.target.value)}

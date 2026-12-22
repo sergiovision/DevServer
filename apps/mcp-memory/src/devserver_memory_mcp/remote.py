@@ -21,7 +21,7 @@ repository memory to another. Remote mode therefore resolves the repo from the
 *calling peer's* scope on every request and never caches across requests.
 
 DEPLOYMENT: expose **this** server, never the worker. The worker has no
-authentication on any route and serves ``/internal/env`` (cleartext secrets)
+authentication on any route and serves ``/internal/env`` (the configuration)
 from the same namespace as the memory lanes this server proxies. Remote mode
 works precisely because it is a scope-enforcing front door in front of a
 service that has no front door of its own.

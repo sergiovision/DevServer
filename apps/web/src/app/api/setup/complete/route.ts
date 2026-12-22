@@ -7,7 +7,7 @@ import { query } from '@/lib/db';
  *
  * Marks the first-boot setup as completed:
  *   1. Sets `setup_completed = true` in the DB settings table.
- *   2. Sets the `devserver_setup` cookie so the middleware stops redirecting.
+ *   2. Sets the `devserver_setup` cookie so the proxy stops redirecting.
  */
 export async function POST() {
   try {
@@ -18,7 +18,7 @@ export async function POST() {
     );
   } catch (err) {
     console.error('Failed to save setup_completed to DB:', err);
-    // Continue anyway — the cookie alone is enough for the middleware.
+    // Continue anyway — the cookie alone is enough for the proxy.
   }
 
   const jar = await cookies();

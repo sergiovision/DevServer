@@ -7,7 +7,7 @@
  * SECURITY — this is the one place the gateway accepts a URL that DevServer
  * will later fetch, which makes it a server-side request forgery vector, and a
  * uniquely dangerous one here: the worker sits on `localhost:8000` with **no
- * authentication at all** and exposes `/internal/env` (cleartext secrets) and
+ * authentication at all** and exposes `/internal/env` (the configuration) and
  * `/internal/pause`. A peer that could register `http://localhost:8000/...`
  * would turn our own notification fan-out into a confused deputy.
  *

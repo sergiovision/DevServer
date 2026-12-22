@@ -1,7 +1,8 @@
 """Redact secrets from log output.
 
-A logging filter that masks Telegram bot tokens so they never leak into
-log files or stdout. The full Telegram API URL
+A logging filter that masks API keys and tokens (the shared rules in
+``services/secret_rules.py``) so they never leak into log files or stdout.
+Telegram bot tokens get their own rule on top: the full Telegram API URL
 ``https://api.telegram.org/bot<token>/`` is replaced with
 ``https://api.telegram.org/.../`` — this also shrinks noisy httpx request
 lines that would otherwise embed the long token on every poll.
@@ -10,6 +11,8 @@ lines that would otherwise embed the long token on every poll.
 import logging
 import re
 
+from services import secret_rules
+
 # ``bot<token>`` where <token> is ``<id>:<secret>`` — match everything up to
 # the next slash so the trailing path (e.g. ``/getUpdates``) is preserved.
 _TELEGRAM_TOKEN_RE = re.compile(r"(https://api\.telegram\.org/)bot[^/\s]+")
@@ -17,8 +20,8 @@ _TELEGRAM_REPLACEMENT = r"\1..."
 
 
 def redact(text: str) -> str:
-    """Return *text* with any Telegram bot token masked."""
-    return _TELEGRAM_TOKEN_RE.sub(_TELEGRAM_REPLACEMENT, text)
+    """Return *text* with bot tokens, API keys and other known secrets masked."""
+    return secret_rules.redact_secrets(_TELEGRAM_TOKEN_RE.sub(_TELEGRAM_REPLACEMENT, text))[0]
 
 
 class RedactingFilter(logging.Filter):

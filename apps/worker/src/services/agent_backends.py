@@ -116,16 +116,19 @@ def _legacy(id: str, label: str) -> ModelInfo:
 
 
 VENDOR_MODELS: dict[str, tuple[ModelInfo, ...]] = {
-    # Anthropic models page, 2026-11. The Mythos tier is deliberately absent:
-    # it is only served to approved organisations.
+    # Anthropic models page, 2026-12. The Mythos tier is deliberately absent:
+    # it is only served to approved organisations. Opus / Sonnet 5.6 need
+    # Claude Code >= 2.1.355 (the ``claude_code_version`` pin).
     "anthropic": (
-        _model("claude-sonnet-5-5", "Claude Sonnet 5.5 (default, Max)", default=True),
-        _model("claude-opus-5-5", "Claude Opus 5.5 (flagship — agentic coding, long-horizon)"),
+        _model("claude-sonnet-5-6", "Claude Sonnet 5.6 (default, Max)", default=True),
+        _model("claude-opus-5-6", "Claude Opus 5.6 (flagship — agentic coding, long-horizon)"),
         _model("claude-fable-5-2", "Claude Fable 5.2 (most capable, premium)"),
         _model("claude-haiku-5-5", "Claude Haiku 5.5 (fast, affordable)"),
-        _model("claude-sonnet-5", "Claude Sonnet 5"),
-        _model("claude-opus-5", "Claude Opus 5"),
+        _model("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+        _model("claude-opus-5-5", "Claude Opus 5.5"),
         _model("claude-fable-5-1", "Claude Fable 5.1"),
+        _legacy("claude-sonnet-5", "Claude Sonnet 5"),
+        _legacy("claude-opus-5", "Claude Opus 5"),
         _legacy("claude-fable-5", "Claude Fable 5"),
         _legacy("claude-opus-4-8", "Claude Opus 4.8"),
         _legacy("claude-opus-4-7", "Claude Opus 4.7"),
@@ -135,43 +138,70 @@ VENDOR_MODELS: dict[str, tuple[ModelInfo, ...]] = {
         _legacy("claude-opus-4-5", "Claude Opus 4.5"),
         _legacy("claude-sonnet-4-5", "Claude Sonnet 4.5"),
     ),
-    # Slugs as listed by ``agy models`` (Antigravity CLI 1.5.5, 2026-11-11).
-    # Since agy 1.1.2 the reasoning effort is part of the slug. Gemini 3.1 Pro
-    # stays the default per the operator's choice even though agy no longer
-    # lists it; ``AntigravityBackend`` remaps retired slugs. agy also serves
-    # partner models (Claude, GPT-OSS) under its own effort-suffixed slugs.
+    # The picker rows are exactly what ``agy models`` lists (Antigravity CLI
+    # 1.6.1, 2026-12-22): ``--model`` is validated strictly, so offering
+    # anything else kills the task at spawn. The reasoning effort is part of
+    # the slug; Helium carries no generation number. 1.6.1 renamed Argon to
+    # Carbon and dropped 3.8 Flash and GPT-OSS; the ``_legacy`` rows are slugs
+    # agy no longer serves, which ``AntigravityBackend`` remaps at spawn. agy
+    # also serves Claude under its own effort-suffixed slugs.
     "google": (
         _model(
-            "gemini-3.1-pro-high", "Gemini 3.1 Pro (High) — strong coding, default", default=True
+            "gemini-4-hydrogen-high",
+            "Gemini 4 Hydrogen (High) — fast coding & reasoning, default",
+            default=True,
         ),
-        _model("gemini-3.1-pro-low", "Gemini 3.1 Pro (Low) — faster"),
-        _model("gemini-4-argon-high", "Gemini 4 Argon (High) — newest, deepest reasoning"),
-        _model("gemini-4-argon-medium", "Gemini 4 Argon (Medium) — newest, balanced"),
-        _model("gemini-4-argon-low", "Gemini 4 Argon (Low) — newest, fastest"),
-        _model("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
-        _model("gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"),
-        _model("gemini-3.8-flash-low", "Gemini 3.8 Flash (Low) — fast, cheap"),
+        _model("gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh) — deeper reasoning"),
+        _model("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium) — balanced"),
+        _model("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low) — fastest"),
+        _model("gemini-4-neon-high", "Gemini 4 Neon (High) — frontier agentic coding"),
+        _model("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh) — maximum Neon effort"),
+        _model("gemini-4-neon-medium", "Gemini 4 Neon (Medium) — balanced"),
+        _model("gemini-4-neon-low", "Gemini 4 Neon (Low) — faster"),
+        _model("gemini-4-carbon-high", "Gemini 4 Carbon (High) — deep reasoning, ex-Argon"),
+        _model("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium) — balanced"),
+        _model("gemini-4-carbon-low", "Gemini 4 Carbon (Low) — faster"),
+        _model("gemini-helium-high", "Gemini Helium (High) — newest Gemini line"),
+        _model("gemini-helium-xhigh", "Gemini Helium (XHigh) — maximum Helium effort"),
+        _model("gemini-helium-medium", "Gemini Helium (Medium) — balanced"),
+        _model("gemini-helium-low", "Gemini Helium (Low) — faster"),
+        _model("gemini-pro-orchestrator-neon", "Orchestrator (Neon) — multi-model planner"),
+        _model("gemini-pro-orchestrator", "Orchestrator (Carbon) — deep-reasoning planner"),
         _model("claude-opus-5-5-high", "Claude Opus 5.5 (High) — via Antigravity"),
         _model("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium) — via Antigravity"),
         _model("claude-opus-5-5-low", "Claude Opus 5.5 (Low) — via Antigravity"),
         _model("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High) — via Antigravity"),
         _model("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium) — via Antigravity"),
         _model("claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low) — via Antigravity"),
-        _model("gpt-oss-120b-medium", "GPT-OSS 120B (Medium) — open weights, via Antigravity"),
+        _legacy("gemini-4-argon-high", "Gemini 4 Argon (High)"),
+        _legacy("gemini-4-argon-medium", "Gemini 4 Argon (Medium)"),
+        _legacy("gemini-4-argon-low", "Gemini 4 Argon (Low)"),
+        _legacy("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
+        _legacy("gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"),
+        _legacy("gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"),
         _legacy("gemini-3.7-flash-high", "Gemini 3.7 Flash (High)"),
         _legacy("gemini-3.7-flash-low", "Gemini 3.7 Flash (Low)"),
         _legacy("gemini-3.6-flash-high", "Gemini 3.6 Flash (High)"),
         _legacy("gemini-3.6-flash-medium", "Gemini 3.6 Flash (Medium)"),
         _legacy("gemini-3.6-flash-low", "Gemini 3.6 Flash (Low)"),
+        _legacy("gemini-3.1-pro-high", "Gemini 3.1 Pro (High)"),
+        _legacy("gemini-3.1-pro-low", "Gemini 3.1 Pro (Low)"),
+        _legacy("gpt-oss-120b-medium", "GPT-OSS 120B (Medium)"),
     ),
-    # Slugs from the model catalog bundled in codex-cli 0.166.0
-    # (``codex debug models --bundled``). Which of them an account can
-    # actually run depends on its ChatGPT plan / API tier.
+    # Slugs from the model catalog bundled in codex-cli 0.179.0
+    # (``codex debug models --bundled``), so the ``codex_version`` pin decides
+    # what a container accepts — keep the two together. Which of them an
+    # account can actually run depends on its ChatGPT plan / API tier. Of the
+    # ``_legacy`` rows only GPT-5.5 is still in that catalog; ``OpenAIBackend``
+    # remaps the others at spawn.
     "openai": (
-        _model("gpt-6-astra", "GPT-6 Astra — most capable, complex demanding work", default=True),
-        _model("gpt-6.1-sol", "GPT-6.1 Sol — latest workhorse for coding"),
-        _model("gpt-6.1-terra", "GPT-6.1 Terra — balanced agentic coding"),
-        _model("gpt-6-sol", "GPT-6 Sol — previous-generation workhorse"),
+        _model("gpt-6.3-astra", "GPT-6.3 Astra — most capable, complex work", default=True),
+        _model("gpt-6.2-sol", "GPT-6.2 Sol — fast, go-to model for coding"),
+        _model("gpt-6.2-astra", "GPT-6.2 Astra — previous-generation Astra"),
+        _model("gpt-6.1-terra", "GPT-6.1 Terra — efficient, visual + computer use"),
+        _model("gpt-6.1-sol", "GPT-6.1 Sol — previous-generation Sol"),
+        _model("gpt-6-astra", "GPT-6 Astra — older Astra"),
+        _model("gpt-6-sol", "GPT-6 Sol — older workhorse"),
         _model("gpt-6-luna", "GPT-6 Luna — fast + affordable, easier tasks"),
         _model("gpt-5.6-sol", "GPT-5.6 Sol — older workhorse"),
         _model("gpt-5.6-terra", "GPT-5.6 Terra — older balanced model"),
@@ -215,7 +245,7 @@ DEFAULT_BACKUP_MODEL = "claude-sonnet-4-6"
 SYSTEM_LLM_DEFAULT_VENDOR = "glm"
 SYSTEM_LLM_DEFAULT_MODEL = "glm-5.1"
 #: Model stamped on tasks generated by the devtask skill when it names none.
-GENERATED_TASK_DEFAULT_MODEL = "claude-opus-5-5"
+GENERATED_TASK_DEFAULT_MODEL = "claude-opus-5-6"
 
 #: Model-family prefixes for request shaping in ``services.llm_client``.
 #: GLM-5 models need thinking switched on explicitly.
@@ -686,8 +716,8 @@ class ClaudeBackend(AgentBackend):
 #   -p / --print                    single-prompt headless mode (fully
 #                                   agentic — it edits files & runs tools,
 #                                   verified by creating files in a temp repo)
-#   --model <slug>                  e.g. ``gemini-3.1-pro-high`` /
-#                                   ``gemini-3.8-flash-low`` (agy 1.1.2 bakes
+#   --model <slug>                  e.g. ``gemini-4-carbon-high`` /
+#                                   ``gemini-4-hydrogen-low`` (agy bakes
 #                                   the reasoning effort into the slug and
 #                                   validates it strictly)
 #   --dangerously-skip-permissions  auto-approve every tool call (required
@@ -744,20 +774,63 @@ class AntigravityBackend(AgentBackend):
     #: it from ``GEMINI_API_KEY`` so the existing key keeps working.
     _AGY_API_KEY_ENV = "ANTIGRAVITY_API_KEY"
 
-    #: Remap legacy bare slugs (accepted by the retired Gemini CLI and by
-    #: agy < 1.1.0) onto the effort-suffixed slugs agy 1.1.2 requires, so
-    #: tasks created before this change keep running instead of failing with
-    #: "model … is not recognized". ``gemini-3.5-pro`` no longer exists at
-    #: Google, so it falls back to the strongest available Gemini model.
-    #: Gemini 3.5 Flash was dropped from agy (1.2.x), so its slugs move to
-    #: the equivalent Gemini 3.8 Flash tier.
+    #: Slugs agy 1.6.1 does not serve -> the served model that replaced them,
+    #: so stored tasks keep running instead of failing with "model … is not
+    #: recognized". Argon was renamed Carbon (and stands in for the retired
+    #: Pro line), every Flash folded into Hydrogen, effort kept where the slug
+    #: names one. Bare names get the High tier. Applied once, never chained:
+    #: each target must be a current picker row. Migration 005 rewrites stored
+    #: rows with the same list — keep them in sync (tests/unit/test_registry.py).
     _LEGACY_MODEL_ALIASES: ClassVar[dict[str, str]] = {
-        "gemini-3.5-pro": "gemini-3.1-pro-high",
-        "gemini-3.1-pro": "gemini-3.1-pro-high",
-        "gemini-3.5-flash": "gemini-3.8-flash-low",
-        "gemini-3.5-flash-low": "gemini-3.8-flash-low",
-        "gemini-3.5-flash-medium": "gemini-3.8-flash-medium",
-        "gemini-3.5-flash-high": "gemini-3.8-flash-high",
+        "gemini-4": "gemini-4-hydrogen-high",
+        "gemini-4-neon": "gemini-4-neon-high",
+        "gemini-4-hydrogen": "gemini-4-hydrogen-high",
+        "gemini-4-flash": "gemini-4-hydrogen-high",
+        "gemini-4-carbon": "gemini-4-carbon-high",
+        "gemini-4-pro": "gemini-4-carbon-high",
+        "gemini-4-argon": "gemini-4-carbon-high",
+        "gemini-4-argon-pro": "gemini-4-carbon-high",
+        "gemini-4-argon-high": "gemini-4-carbon-high",
+        "gemini-4-argon-medium": "gemini-4-carbon-medium",
+        "gemini-4-argon-low": "gemini-4-carbon-low",
+        "gemini-pro-orchestrator-g1-pro": "gemini-pro-orchestrator",
+        "gemini-helium": "gemini-helium-high",
+        "gemini-4-helium": "gemini-helium-high",
+        "gemini-4-helium-high": "gemini-helium-high",
+        "gemini-4-helium-xhigh": "gemini-helium-xhigh",
+        "gemini-4-helium-medium": "gemini-helium-medium",
+        "gemini-4-helium-low": "gemini-helium-low",
+        "gemini-3.8": "gemini-4-hydrogen-high",
+        "gemini-3.8-flash": "gemini-4-hydrogen-high",
+        "gemini-3.8-flash-high": "gemini-4-hydrogen-high",
+        "gemini-3.8-flash-medium": "gemini-4-hydrogen-medium",
+        "gemini-3.8-flash-low": "gemini-4-hydrogen-low",
+        "gemini-3.8-pro": "gemini-4-hydrogen-high",
+        "gemini-3.8-pro-high": "gemini-4-hydrogen-high",
+        "gemini-3.8-pro-low": "gemini-4-hydrogen-low",
+        "gemini-3.7-pro": "gemini-4-hydrogen-high",
+        "gemini-3.7-pro-high": "gemini-4-hydrogen-high",
+        "gemini-3.7-pro-low": "gemini-4-hydrogen-low",
+        "gemini-3.7-flash": "gemini-4-hydrogen-high",
+        "gemini-3.7-flash-high": "gemini-4-hydrogen-high",
+        "gemini-3.7-flash-medium": "gemini-4-hydrogen-medium",
+        "gemini-3.7-flash-low": "gemini-4-hydrogen-low",
+        "gemini-3.6-flash": "gemini-4-hydrogen-high",
+        "gemini-3.6-flash-high": "gemini-4-hydrogen-high",
+        "gemini-3.6-flash-medium": "gemini-4-hydrogen-medium",
+        "gemini-3.6-flash-low": "gemini-4-hydrogen-low",
+        "gemini-3.5-flash": "gemini-4-hydrogen-high",
+        "gemini-3.5-flash-high": "gemini-4-hydrogen-high",
+        "gemini-3.5-flash-medium": "gemini-4-hydrogen-medium",
+        "gemini-3.5-flash-low": "gemini-4-hydrogen-low",
+        "gemini-3.5-pro": "gemini-4-carbon-high",
+        "gemini-3.1-pro": "gemini-4-carbon-high",
+        "gemini-3.1-pro-high": "gemini-4-carbon-high",
+        "gemini-3.1-pro-preview": "gemini-4-carbon-high",
+        "gemini-3.1-pro-low": "gemini-4-carbon-low",
+        "gpt-oss-120b-medium": "gemini-4-hydrogen-medium",
+        "claude-sonnet-4-6": "claude-sonnet-5-5-high",
+        "claude-opus-4-6-thinking": "claude-opus-5-5-high",
     }
 
     #: Internal print-mode wait cap handed to ``--print-timeout``. ``agy``
@@ -917,10 +990,16 @@ class OpenAIBackend(AgentBackend):
     #: ``gpt-5.5-codex`` shipped as this backend's default for a while but is
     #: not in Codex's model catalog and is rejected by the CLI. Tasks and
     #: templates created back then still carry it, so remap onto the real
-    #: slug instead of failing the run. Skipped when OPENAI_BASE_URL points at
+    #: slug instead of failing the run. The GPT-5.2–5.4 slugs left the
+    #: catalog by codex-cli 0.179.0 and move to the successors its upgrade
+    #: notices named. Skipped when OPENAI_BASE_URL points at
     #: Azure, where the "model" is a user-chosen deployment name.
     _LEGACY_MODEL_ALIASES: ClassVar[dict[str, str]] = {
         "gpt-5.5-codex": "gpt-5.5",
+        "gpt-5.4": "gpt-5.6-terra",
+        "gpt-5.4-mini": "gpt-5.6-luna",
+        "gpt-5.3-codex": "gpt-5.6-sol",
+        "gpt-5.2": "gpt-6-sol",
     }
 
     def build_command(

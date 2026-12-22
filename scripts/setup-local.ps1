@@ -1,5 +1,5 @@
 # DevServer v2 — Local setup script (Windows).
-# Prerequisites: PostgreSQL 16+, Node.js 22+, Python 3.12+
+# Prerequisites: PostgreSQL 16+, Node.js 22+, Python 3.14
 [CmdletBinding()]
 param()
 
@@ -29,7 +29,7 @@ function Test-Cmd {
 }
 
 Test-Cmd node   'Node.js 22+ (https://nodejs.org)'
-Test-Cmd python 'Python 3.12+ (https://python.org)'
+Test-Cmd python 'Python 3.14 (https://python.org)'
 Test-Cmd psql   'PostgreSQL 16+ (https://postgresql.org)'
 Test-Cmd claude 'Claude Code CLI (npm install -g @anthropic-ai/claude-code)' -Optional
 
@@ -150,11 +150,16 @@ Write-Host ''
 Write-Host 'Setting up Python worker...'
 $workerDir = Join-Path $ProjectRoot 'apps\worker'
 $venvPy    = Join-Path $workerDir '.venv\Scripts\python.exe'
-if (-not (Test-Path $venvPy)) {
+# Exactly this version (requires-python in apps\worker\pyproject.toml): a venv
+# made by another one cannot hold the worker's dependencies and is rebuilt.
+$workerPython = '3.14'
+$venvVersion = if (Test-Path $venvPy) { & $venvPy -c "import sys; print('%d.%d' % sys.version_info[:2])" }
+if ($venvVersion -ne $workerPython) {
     if (Get-Command uv -ErrorAction SilentlyContinue) {
-        Push-Location $workerDir; try { & uv venv } finally { Pop-Location }
+        Push-Location $workerDir
+        try { & uv venv --quiet --clear --python $workerPython } finally { Pop-Location }
     } else {
-        & python -m venv (Join-Path $workerDir '.venv')
+        & py "-$workerPython" -m venv --clear (Join-Path $workerDir '.venv')
     }
 }
 if (Get-Command uv -ErrorAction SilentlyContinue) {

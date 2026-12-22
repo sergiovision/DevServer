@@ -122,7 +122,7 @@ class RepoMemory:
         """Hybrid recall of experience, decisions and notes (transcripts excluded).
 
         Settings (all optional):
-            ``memory_min_similarity``     — drop weak vector hits
+            ``memory_min_similarity``     — drop weak hits
             ``memory_cross_repo_tunnels`` — also pull other repos' memories at
                                             half weight (off: repos stay isolated)
             ``memory_llm_rerank``         — let the system LLM reorder candidates

@@ -12,8 +12,13 @@ to avoid blocking the event loop.
 The embedding dimension is fixed at the ``agent_memory.embedding`` column
 DDL (``vector(768)``). Swapping ``EMBEDDING_MODEL`` to a model with a
 different dimension therefore requires a schema migration + re-embed — see
-``scripts/reembed_memory.py``. Both bundled defaults are 768-dim so they
-interchange without a migration.
+``scripts/reembed_memory.py``. Even a 768-dim replacement needs
+``reembed_memory.py --all``: vectors of two models are not comparable.
+
+When the configured model cannot be loaded, embedding is unavailable and
+callers use their lexical lane. There is deliberately no fallback to another
+model: it would mix two vector spaces in one column, and recall would quietly
+return noise.
 
 """
 
@@ -45,6 +50,8 @@ _MODEL_DIM = {
 _DEFAULT_MODEL = "BAAI/bge-base-en-v1.5"
 MODEL_ID = settings.embedding_model or _DEFAULT_MODEL
 DIM = _MODEL_DIM.get(MODEL_ID, 768)
+#: Dimension of every ``embedding`` column (database/migrations/001_initial.sql).
+_COLUMN_DIM = 768
 
 # Cap input length so a runaway transcript can't blow up the encoder.
 _MAX_CHARS = 8000
@@ -104,26 +111,24 @@ def _get_model():
     if _model is None:
         with _model_lock:
             if _model is None:
-                logger.info("Loading local embedding model: %s (%dd)", MODEL_ID, DIM)
-                try:
-                    _model = _load_text_embedding(MODEL_ID)
-                except Exception:
-                    if MODEL_ID == _DEFAULT_MODEL:
-                        raise
-                    logger.warning(
-                        "embedding model %s unavailable; falling back to %s",
-                        MODEL_ID,
-                        _DEFAULT_MODEL,
-                        exc_info=True,
+                if DIM != _COLUMN_DIM:
+                    raise ValueError(
+                        f"EMBEDDING_MODEL {MODEL_ID} has {DIM} dimensions, "
+                        f"the database columns have {_COLUMN_DIM}"
                     )
-                    _model = _load_text_embedding(_DEFAULT_MODEL)
+                logger.info("Loading local embedding model: %s (%dd)", MODEL_ID, DIM)
+                _model = _load_text_embedding(MODEL_ID)
     return _model
 
 
 def _embed_sync(texts: list[str]) -> list[list[float]]:
     model = _get_model()
     # fastembed yields one numpy array per input, in order.
-    return [vec.tolist() for vec in model.embed(texts)]
+    vecs = [vec.tolist() for vec in model.embed(texts)]
+    if any(len(v) != _COLUMN_DIM for v in vecs):
+        # A model missing from _MODEL_DIM: storing it would fail every INSERT.
+        raise ValueError(f"EMBEDDING_MODEL {MODEL_ID} does not produce {_COLUMN_DIM} dimensions")
+    return vecs
 
 
 async def embed(text: str) -> list[float] | None:

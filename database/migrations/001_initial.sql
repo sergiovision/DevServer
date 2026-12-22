@@ -560,8 +560,11 @@ END $$;
 
 CREATE INDEX IF NOT EXISTS idx_agent_memory_repo    ON agent_memory(repo_id);
 CREATE INDEX IF NOT EXISTS idx_agent_memory_type    ON agent_memory(memory_type);
-CREATE INDEX IF NOT EXISTS idx_agent_memory_embedding ON agent_memory
-    USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+-- No ivfflat index on `embedding`, as for memory_facts and corpus_chunks:
+-- recall is scoped to one repo, and an ivfflat probe looks at one list out of
+-- 100 *before* that filter, so it silently misses most of a repo's memories.
+-- An exact scan of one repo is fast enough. Dropped for databases that have it.
+DROP INDEX IF EXISTS idx_agent_memory_embedding;
 -- Partial index so "active memories for a repo" stays cheap after archiving
 -- (formerly migration 010).
 CREATE INDEX IF NOT EXISTS idx_agent_memory_active

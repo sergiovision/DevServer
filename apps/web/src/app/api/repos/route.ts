@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { apiErrorResponse } from '@/lib/api-errors';
+import { maskRepoSecrets, SECRET_MASK } from '@/lib/secret-mask';
 
 export async function GET() {
   try {
     const result = await query('SELECT * FROM repos ORDER BY name');
-    return NextResponse.json(result.rows);
+    return NextResponse.json(result.rows.map(maskRepoSecrets));
   } catch (err) {
     return apiErrorResponse(err, 'GET /api/repos');
   }
@@ -65,12 +66,12 @@ export async function POST(request: NextRequest) {
         // blanks (a Local Git repo legitimately has no owner/repo/clone).
         name, gitea_url || '', gitea_owner || '', gitea_repo || '', clone_url || '',
         default_branch, build_cmd || null, test_cmd || null, lint_cmd || null, pre_cmd || null,
-        claude_model || null, claude_allowed_tools || null, gitea_token || '', provider,
+        claude_model || null, claude_allowed_tools || null, gitea_token === SECRET_MASK ? '' : gitea_token || '', provider,
         max_retries, timeout_minutes, active,
       ],
     );
 
-    return NextResponse.json(result.rows[0], { status: 201 });
+    return NextResponse.json(maskRepoSecrets(result.rows[0]), { status: 201 });
   } catch (err) {
     return apiErrorResponse(err, 'POST /api/repos');
   }

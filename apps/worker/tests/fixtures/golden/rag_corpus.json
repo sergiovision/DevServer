@@ -1,0 +1,162 @@
+{
+  "description": "Search over an indexed repository: which file must come first.",
+  "baseline": {"hit@1": 0.938, "hit@3": 1.0, "mrr": 0.969},
+  "baseline_lexical": {"hit@1": 0.875, "hit@3": 0.938, "mrr": 0.906},
+  "files": {
+    "src/retry.py": "\"\"\"Backoff helpers.\"\"\"\nMAX_BACKOFF_SECONDS = 300\n\nasync def retry_async(call, attempts=5):\n    \"\"\"Call again with exponential delay when the vendor is rate limited.\"\"\"\n    for attempt in range(attempts):\n        try:\n            return await call()\n        except RateLimited:\n            await sleep(min(2 ** attempt, MAX_BACKOFF_SECONDS))\n",
+    "src/budget.py": "\"\"\"Budget circuit breaker.\"\"\"\ndef check_budget(cost, wall, limits):\n    \"\"\"Warn at eighty percent of the cost or wall limit, then block the task.\"\"\"\n    if limits.max_cost_usd and cost >= limits.max_cost_usd:\n        return \"exceeded\"\n    return \"ok\"\n",
+    "src/worktree.py": "\"\"\"Git worktree isolation.\"\"\"\ndef prepare_worktree(repo, branch):\n    \"\"\"Create a clean checkout for one task branch and prune stale metadata.\"\"\"\n    run(\"git\", \"worktree\", \"prune\")\n    run(\"git\", \"worktree\", \"add\", branch)\n",
+    "src/notify/telegram.py": "class TelegramBackend:\n    \"\"\"Send task messages to a chat through the bot API.\"\"\"\n    def send_text(self, body):\n        return post(\"/sendMessage\", body)\n",
+    "src/notify/discord.py": "class DiscordBackend:\n    \"\"\"Send task messages to a channel webhook.\"\"\"\n    def send_text(self, body):\n        return post(WEBHOOK_URL, body)\n",
+    "src/lock.py": "def acquire_repo_lock(repo_id, ttl):\n    \"\"\"Only one task may work on a repository; a lock expires after its lease.\"\"\"\n    return insert(\"repo_locks\", repo_id, ttl)\n",
+    "src/secret_rules.py": "GITHUB_PAT = r\"gh[pousr]_[A-Za-z0-9]{36}\"\ndef redact_secrets(value):\n    \"\"\"Replace credentials with a labelled placeholder.\"\"\"\n    return PATTERN.sub(\"[REDACTED]\", value)\n",
+    "src/scheduler.py": "async def run_due_jobs(now):\n    \"\"\"Start every scheduled job whose cron expression matches the current minute.\"\"\"\n    for job in await load_jobs():\n        if job.matches(now):\n            await job.start()\n",
+    "web/queue.ts": "// The only producer of queue rows.\nexport async function enqueueTask(taskId: number) {\n  await query('INSERT INTO pgqueuer (entrypoint, payload) VALUES ($1, $2)', ['run_task', taskId]);\n}\n",
+    "web/palette.tsx": "// Command palette: fuzzy ranking of pages and actions opened with a shortcut.\nexport function CommandPalette({ items }: Props) {\n  const ranked = rankItems(items, query);\n  return <Dialog>{ranked.map(render)}</Dialog>;\n}\n",
+    "web/theme.ts": "// Light and dark colour theme stored per browser.\nexport function applyTheme(theme: 'light' | 'dark') {\n  document.documentElement.dataset.theme = theme;\n}\n",
+    "docs/backup.md": "# Backup and restore\nThe backup script writes a database dump, the settings and the environment file\ninto one archive. Restore stops the services first.\n",
+    "docs/docker.md": "# Docker\nTwo images are built from one Dockerfile, the worker tier and the dashboard tier.\nVendor CLIs are fetched on first use into a volume.\n",
+    "docs/a2a.md": "# A2A gateway\nPeers authenticate with a bearer token. The agent card is served at\n/.well-known/agent-card.json.\n"
+  },
+  "cases": [
+    {
+      "id": "ident-func",
+      "feature": "F-RAG-02",
+      "input": "acquire_repo_lock",
+      "expect": [
+        "src/lock.py"
+      ]
+    },
+    {
+      "id": "ident-const",
+      "feature": "F-RAG-02",
+      "input": "MAX_BACKOFF_SECONDS",
+      "expect": [
+        "src/retry.py"
+      ]
+    },
+    {
+      "id": "ident-in-question",
+      "feature": "F-RAG-02",
+      "input": "where is enqueueTask defined and who calls it",
+      "expect": [
+        "web/queue.ts"
+      ]
+    },
+    {
+      "id": "ident-class",
+      "feature": "F-RAG-02",
+      "input": "DiscordBackend",
+      "expect": [
+        "src/notify/discord.py"
+      ]
+    },
+    {
+      "id": "table",
+      "feature": "F-RAG-02",
+      "input": "code that writes to repo_locks",
+      "expect": [
+        "src/lock.py"
+      ]
+    },
+    {
+      "id": "rate-limit",
+      "feature": "F-RAG-02",
+      "input": "exponential delay when a vendor is rate limited",
+      "expect": [
+        "src/retry.py"
+      ],
+      "kind": "code"
+    },
+    {
+      "id": "budget",
+      "feature": "F-RAG-02",
+      "input": "warn at eighty percent of the cost limit",
+      "expect": [
+        "src/budget.py"
+      ],
+      "kind": "code"
+    },
+    {
+      "id": "worktree",
+      "feature": "F-RAG-02",
+      "input": "prune stale worktree metadata",
+      "expect": [
+        "src/worktree.py"
+      ],
+      "kind": "code"
+    },
+    {
+      "id": "telegram",
+      "feature": "F-RAG-02",
+      "input": "send messages to a chat through the bot",
+      "expect": [
+        "src/notify/telegram.py"
+      ],
+      "kind": "code"
+    },
+    {
+      "id": "redact",
+      "feature": "F-RAG-02",
+      "input": "replace credentials with a placeholder",
+      "expect": [
+        "src/secret_rules.py"
+      ],
+      "kind": "code"
+    },
+    {
+      "id": "cron",
+      "feature": "F-RAG-02",
+      "input": "start a scheduled job by cron expression",
+      "expect": [
+        "src/scheduler.py"
+      ],
+      "kind": "code"
+    },
+    {
+      "id": "palette",
+      "feature": "F-RAG-02",
+      "input": "fuzzy ranking in the command palette",
+      "expect": [
+        "web/palette.tsx"
+      ],
+      "kind": "code"
+    },
+    {
+      "id": "theme",
+      "feature": "F-RAG-02",
+      "input": "how is the dark theme stored",
+      "expect": [
+        "web/theme.ts"
+      ],
+      "kind": "code"
+    },
+    {
+      "id": "doc-backup",
+      "feature": "F-RAG-02",
+      "input": "what does the backup archive contain",
+      "expect": [
+        "docs/backup.md"
+      ],
+      "kind": "doc"
+    },
+    {
+      "id": "doc-images",
+      "feature": "F-RAG-02",
+      "input": "how many images does the Dockerfile build",
+      "expect": [
+        "docs/docker.md"
+      ],
+      "kind": "doc"
+    },
+    {
+      "id": "doc-card",
+      "feature": "F-RAG-02",
+      "input": "agent-card.json",
+      "expect": [
+        "docs/a2a.md"
+      ],
+      "kind": "doc"
+    }
+  ]
+}

@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { exec, spawn } from 'child_process';
+import { exec, execFile, spawn } from 'child_process';
+import { once } from 'events';
 import { promisify } from 'util';
 import path from 'path';
 import os from 'os';
-import { existsSync, openSync } from 'fs';
+import { closeSync, existsSync, openSync } from 'fs';
 import { query } from '@/lib/db';
 import { callWorker } from '@/lib/route-utils';
 
@@ -17,6 +18,7 @@ import { callWorker } from '@/lib/route-utils';
  */
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 const IS_WIN = process.platform === 'win32';
 
@@ -104,15 +106,25 @@ async function killWorker(): Promise<void> {
   await execAsync(`pkill -f "uvicorn src.main" 2>/dev/null; true`).catch(() => {});
 }
 
-// Start a detached worker that survives the Next.js parent process. Returns its PID.
+// Start a detached worker that survives the Next.js parent process (and dev
+// HMR reloads), logging to WORKER_LOG. Returns its PID. Arguments go straight to
+// the process, never through a shell: the paths come from the environment.
 async function startWorker(): Promise<string> {
-  if (IS_WIN) {
-    // Detached spawn with stdout/stderr appended to the log file — the Windows
-    // equivalent of `nohup … >> log 2>&1 &`.
-    const out = openSync(WORKER_LOG, 'a');
+  if (!IS_WIN) {
+    await execFileAsync('find', [
+      path.join(WORKER_DIR, 'src'), '-name', '*.pyc', '-delete',
+    ]).catch(() => {});
+  }
+  const out = openSync(WORKER_LOG, 'a');
+  try {
     const child = spawn(
       WORKER_UVICORN,
-      ['src.main:app', '--host', '0.0.0.0', '--port', '8000'],
+      [
+        'src.main:app',
+        // Loopback by default, as in scripts/start.sh: the worker has no auth.
+        '--host', process.env.WORKER_BIND || '127.0.0.1',
+        '--port', process.env.WORKER_PORT || '8000',
+      ],
       {
         cwd: WORKER_DIR,
         env: { ...process.env, PYTHONPATH: 'src' },
@@ -121,13 +133,12 @@ async function startWorker(): Promise<string> {
         windowsHide: true,
       },
     );
+    await once(child, 'spawn'); // rejects when the binary cannot be started
     child.unref();
     return String(child.pid ?? '');
+  } finally {
+    closeSync(out);
   }
-  // POSIX: nohup + stdin from /dev/null so it survives HMR reloads / dev-server restarts.
-  const cmd = `cd ${WORKER_DIR} && find src -name "*.pyc" -delete 2>/dev/null; nohup env PYTHONPATH=src ${WORKER_UVICORN} src.main:app --host 0.0.0.0 --port 8000 < /dev/null >> ${WORKER_LOG} 2>&1 & echo $!`;
-  const { stdout } = await execAsync(cmd);
-  return stdout.trim();
 }
 
 export async function GET() {

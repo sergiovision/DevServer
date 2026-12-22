@@ -1,6 +1,5 @@
-import { createServer, type IncomingMessage } from 'http';
+import { createServer, request as httpRequest, STATUS_CODES, type IncomingMessage } from 'http';
 import type { Duplex } from 'stream';
-import { parse } from 'url';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import next from 'next';
@@ -45,13 +44,46 @@ interface WsClient {
   subscribedTaskIds: Set<number>;
 }
 
+// Clients only send short subscribe messages.
+const WS_MAX_PAYLOAD = 64 * 1024;
+const WS_MAX_SUBSCRIPTIONS = 1000;
+
+/**
+ * Status `/api/ws-auth` answers for a WebSocket handshake; 204 = go ahead.
+ *
+ * The upgrade bypasses Next.js, and with it the proxy's admin gate and the
+ * cross-site check. Replaying the handshake headers against a real route keeps
+ * those rules in one place instead of copying them into this file.
+ */
+function authorizeUpgrade(req: IncomingMessage): Promise<number> {
+  const headers: Record<string, string> = {};
+  for (const name of [
+    'host', 'origin', 'cookie', 'authorization',
+    'sec-fetch-site', 'x-forwarded-host', 'x-devserver-admin-token',
+  ]) {
+    const value = req.headers[name];
+    if (typeof value === 'string') headers[name] = value;
+  }
+  return new Promise((resolve) => {
+    const check = httpRequest(
+      { host: '127.0.0.1', port, path: '/api/ws-auth', headers, timeout: 30_000 },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 503);
+      },
+    );
+    check.on('timeout', () => check.destroy());
+    check.on('error', () => resolve(503));
+    check.end();
+  });
+}
+
 app.prepare().then(() => {
   const server = createServer((req, res) => {
-    const parsedUrl = parse(req.url!, true);
-    handle(req, res, parsedUrl);
+    handle(req, res);
   });
 
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD });
   const clients: Set<WsClient> = new Set();
 
   // PostgreSQL LISTEN/NOTIFY.
@@ -169,7 +201,8 @@ app.prepare().then(() => {
         const msg = JSON.parse(data.toString());
         if (msg.type === 'subscribe' && Array.isArray(msg.taskIds)) {
           for (const id of msg.taskIds) {
-            client.subscribedTaskIds.add(Number(id));
+            if (client.subscribedTaskIds.size >= WS_MAX_SUBSCRIPTIONS) break;
+            if (Number.isSafeInteger(Number(id))) client.subscribedTaskIds.add(Number(id));
           }
         } else if (msg.type === 'unsubscribe' && Array.isArray(msg.taskIds)) {
           for (const id of msg.taskIds) {
@@ -180,6 +213,10 @@ app.prepare().then(() => {
         // ignore
       }
     });
+
+    // An oversized or malformed frame is an 'error' event; unhandled it would
+    // take the whole server down.
+    ws.on('error', () => ws.terminate());
 
     ws.on('close', () => {
       clients.delete(client);
@@ -213,10 +250,21 @@ app.prepare().then(() => {
   }) as typeof server.on;
 
   serverOn('upgrade', (req, socket, head) => {
-    const { pathname } = parse(req.url!, true);
+    const pathname = req.url?.split('?', 1)[0];
     if (pathname === '/api/ws') {
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        wss.emit('connection', ws, req);
+      const onSocketError = () => socket.destroy();
+      socket.on('error', onSocketError);
+      void authorizeUpgrade(req).then((status) => {
+        socket.removeListener('error', onSocketError);
+        if (socket.destroyed) return;
+        if (status !== 204) {
+          const code = status === 401 || status === 403 ? status : 503;
+          socket.end(`HTTP/1.1 ${code} ${STATUS_CODES[code]}\r\nConnection: close\r\n\r\n`);
+          return;
+        }
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          wss.emit('connection', ws, req);
+        });
       });
       return;
     }

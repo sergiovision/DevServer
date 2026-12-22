@@ -34,7 +34,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.agent_memory import AgentMemory
-from services import app_settings, embeddings, secret_rules
+from services import app_settings, embeddings, injection_scan, lexical, secret_rules
 
 logger = logging.getLogger(__name__)
 
@@ -88,9 +88,11 @@ async def store_memory(
     """Store a memory entry with an embedding (``None`` if embedding fails).
 
     Content is secret-redacted first: memories are recalled into future
-    prompts and served over the knowledge-base lanes.
+    prompts and served over the knowledge-base lanes. Invisible and bidi
+    characters are stripped for the same reason — a memory can quote text an
+    outsider wrote, and it would replay in every later prompt.
     """
-    content = secret_rules.redact_secrets(content)[0]
+    content = secret_rules.redact_secrets(injection_scan.scan_text(content).text)[0]
     embedding = await embeddings.embed(content)
 
     memory = AgentMemory(
@@ -203,15 +205,15 @@ async def search_memory_hybrid(
     """Hybrid recall: embedding lane + lexical (tsvector) lane fused via RRF.
 
     Returns dicts with ``id, content, memory_type, metadata, created_at,
-    similarity, score`` — ``similarity`` is the cosine score from the vector
-    lane (0.0 for lexical-only hits), ``score`` is the fused RRF score, scaled
+    similarity, score`` — ``similarity`` is the cosine score (0.0 when the row
+    or the query has no vector), ``score`` is the fused RRF score, scaled
     by recency when ``memory_decay_half_life_days`` is set. Returned rows are
     counted as recalled, which protects them from the archive sweep.
 
     ``memory_type`` narrows to one kind (``decision``, ``transcript``, ...);
     ``topic`` scopes to a single area of the code base. Pass ``repo_id=None``
     with ``exclude_repo_id`` to search every *other* repo. ``min_similarity``
-    drops weak vector hits.
+    drops weak hits from both lanes; rows without a vector are exempt.
     """
     half_life = await app_settings.get_int_setting(session, "memory_decay_half_life_days", 0)
     where, base_params = _scope_clause(
@@ -252,9 +254,15 @@ async def search_memory_hybrid(
             vrank[r[0]] = rank
             rank += 1
 
-    # ── Lexical lane ──
+    # ── Lexical lane ── (scored against the query vector too, so a row that
+    # only shares a common word is held to ``min_similarity`` like any other)
+    lparams = {**base_params, "q": lexical.or_query(query), "lim": cand}
+    lsim = "NULL"
+    if embedding is not None:
+        lsim = "1 - (embedding <=> CAST(:emb AS vector))"
+        lparams["emb"] = str(embedding)
     lsql = text(f"""
-        SELECT id, content, memory_type, metadata, created_at,
+        SELECT id, content, memory_type, metadata, created_at, {lsim} AS similarity,
                ts_rank_cd(content_tsv, websearch_to_tsquery('english', :q)) AS rank
         FROM agent_memory
         WHERE {where} AND content_tsv @@ websearch_to_tsquery('english', :q)
@@ -262,16 +270,18 @@ async def search_memory_hybrid(
         LIMIT :lim
     """)
     try:
-        lrows = (await session.execute(lsql, {**base_params, "q": query, "lim": cand})).fetchall()
+        lrows = (await session.execute(lsql, lparams)).fetchall()
     except Exception:
         logger.debug("lexical lane failed; using vector lane only")
         await session.rollback()
         lrows = []
-    for rank, r in enumerate(lrows):
+    for r in lrows:
+        if r[5] is not None and float(r[5]) < min_similarity:
+            continue
         if r[0] not in items:
-            items[r[0]] = _row_item(r, 0.0)
+            items[r[0]] = _row_item(r, float(r[5] or 0.0))
             created[r[0]] = r[4]
-        lrank[r[0]] = rank
+        lrank[r[0]] = len(lrank)
 
     if not items:
         if repo_id is None:

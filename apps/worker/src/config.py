@@ -114,8 +114,10 @@ class Settings(BaseSettings):
     # became a runtime concern. Same intent as before: a vendor's breaking
     # release must not be able to break every deployment at once. Bump
     # deliberately, after testing.
-    claude_code_version: str = "2.1.237"
-    codex_version: str = "0.148.0"
+    claude_code_version: str = "2.1.355"
+    # Codex bundles its model catalog, so this pin decides which gpt-* slugs a
+    # container accepts: keep it on the release VENDOR_MODELS was read from.
+    codex_version: str = "0.179.0"
     # The Antigravity release channel serves exactly one version and offers no
     # way to request an older one, so this is an *assertion*, not a pin: set it
     # and the install fails loudly once the channel moves. Empty accepts
@@ -159,7 +161,9 @@ class Settings(BaseSettings):
     preflight_ignore_patterns: str = ""  # comma-separated globs, e.g. "*.sqlite,*.sqlite3,data/**"
 
     # Worker
-    worker_host: str = "0.0.0.0"
+    # Loopback: the worker has no authentication. Containers bind 0.0.0.0 through
+    # the image's CMD, behind a loopback-only published port.
+    worker_host: str = "127.0.0.1"
     worker_port: int = 8000
     worker_concurrency: int = 2
 
@@ -178,7 +182,7 @@ class Settings(BaseSettings):
     # port must never be exposed regardless.
     internal_api_token: str = ""
 
-    # Opt-in web-tier admin token (apps/web/src/middleware.ts). When set, the
+    # Opt-in web-tier admin token (apps/web/src/proxy.ts). When set, the
     # worker's own callbacks to the web tier (enqueue, worker restart) send it
     # as a Bearer token so they keep working behind the admin gate.
     devserver_admin_token: str = ""

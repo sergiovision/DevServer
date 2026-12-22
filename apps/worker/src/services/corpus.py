@@ -6,8 +6,9 @@ Powers the ``code_search`` / ``doc_search`` / ``corpus_stats`` /
 through ``routes/memory_kb.py``.
 
 Storage is the ``corpus_chunks`` table: one row per overlapping text window of
-an indexed file, with a 768-dim fastembed vector and a generated tsvector for a
-lexical fallback. Chunks are content-addressed by ``file_sha`` so an incremental
+an indexed file, with a 768-dim fastembed vector and a generated tsvector. Search
+fuses both lanes, so an exact identifier is found even when the model has no
+notion of it. Chunks are content-addressed by ``file_sha`` so an incremental
 re-ingest only re-embeds files whose contents changed; deleted files are pruned.
 
 Ingest is potentially slow (CPU embedding), so the HTTP route launches it as a
@@ -28,7 +29,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from services import app_settings, embeddings, git_ops, repo_map, secret_rules
+from services import app_settings, embeddings, git_ops, lexical, repo_map, secret_rules
 
 logger = logging.getLogger(__name__)
 
@@ -228,15 +229,24 @@ def _scan(root: str, kind: str, existing: dict[str, str | None]) -> _Scan:
 
 
 async def _existing_shas(session: AsyncSession, repo_id: int, kind: str) -> dict[str, str | None]:
+    """Indexed paths → ``file_sha``, or None for a file that needs indexing again.
+
+    A file ingested while the embedding model was down has chunks without
+    vectors. Its content never changes, so without this it would stay invisible
+    to semantic search for good. It is redone only once the model answers;
+    otherwise every ingest would rewrite the same vector-less rows.
+    """
     rows = (
         await session.execute(
             text(
-                "SELECT DISTINCT path, file_sha FROM corpus_chunks WHERE repo_id = :r AND kind = :k"
+                "SELECT path, MAX(file_sha), bool_and(embedding IS NOT NULL) "
+                "FROM corpus_chunks WHERE repo_id = :r AND kind = :k GROUP BY path"
             ),
             {"r": repo_id, "k": kind},
         )
     ).fetchall()
-    return dict(rows)
+    redo = not all(r[2] for r in rows) and await embeddings.embed("probe") is not None
+    return {path: None if redo and not embedded else sha for path, sha, embedded in rows}
 
 
 async def _apply(session: AsyncSession, repo_id: int, kind: str, scan: _Scan) -> dict:
@@ -250,8 +260,9 @@ async def _apply(session: AsyncSession, repo_id: int, kind: str, scan: _Scan) ->
         )
     await session.commit()
 
-    # Embed + insert in batches, committing each batch so a long job shows
-    # incremental progress in corpus_stats and survives interruption.
+    # Embed + insert in batches, committing as files complete so a long job
+    # shows incremental progress in corpus_stats and survives interruption.
+    # Never commit half a file: its sha would mark it as fully indexed.
     written = 0
     for i in range(0, len(scan.pending), _EMBED_BATCH):
         batch = scan.pending[i : i + _EMBED_BATCH]
@@ -281,7 +292,9 @@ async def _apply(session: AsyncSession, repo_id: int, kind: str, scan: _Scan) ->
                 },
             )
             written += 1
-        await session.commit()
+        rest = scan.pending[i + _EMBED_BATCH :][:1]
+        if not rest or rest[0][0] != batch[-1][0]:
+            await session.commit()
 
     return {
         "ok": True,
@@ -338,6 +351,78 @@ async def ingest(
 
 
 # ── Search ───────────────────────────────────────────────────────────────────
+_RRF_K = 60  # Reciprocal Rank Fusion constant, as in services/memory.py
+
+
+def _filters(
+    kind: str | None, language: str | None, path_prefix: str | None
+) -> tuple[list[str], dict]:
+    """Optional narrowing clauses + params shared by both lanes."""
+    clauses: list[str] = []
+    params: dict = {}
+    if kind:
+        clauses.append("kind = :k")
+        params["k"] = _norm_kind(kind)
+    if language:
+        lang = language.strip().lower()
+        params["lang"] = _LANG_ALIASES.get(lang, lang)
+        clauses.append("LOWER(language) = :lang")
+    if path_prefix:
+        prefix = path_prefix.strip().replace("\\", "/")
+        while prefix.startswith("./"):
+            prefix = prefix.removeprefix("./")
+        prefix = prefix.rstrip("/")
+        # Escape LIKE wildcards so `_` / `%` in a real path match literally.
+        escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        params["pp"] = escaped + "%"
+        clauses.append("path LIKE :pp ESCAPE '\\'")
+    return clauses, params
+
+
+async def _search(
+    session: AsyncSession, clauses: list[str], params: dict, query: str, limit: int
+) -> list[dict]:
+    """Vector lane + full-text lane over ``corpus_chunks``, fused by rank.
+
+    Hits come in fused order. ``score`` is the cosine similarity, or the
+    full-text rank when the query or the chunk has no vector.
+    """
+    where = " AND ".join(clauses)
+    cols = "id, path, language, kind, chunk_idx, content, repo_id"
+    base = {**params, "cand": max(limit * 4, 20)}
+    lanes: list[list] = []
+
+    emb = await embeddings.embed(query)
+    cosine = "NULL"
+    if emb is not None:
+        base["emb"] = str(list(emb))
+        cosine = "1 - (embedding <=> CAST(:emb AS vector))"
+        sql = (
+            f"SELECT {cols}, {cosine} FROM corpus_chunks "
+            f"WHERE {where} AND embedding IS NOT NULL "
+            f"ORDER BY embedding <=> CAST(:emb AS vector), id LIMIT :cand"
+        )
+        lanes.append(list((await session.execute(text(sql), base)).fetchall()))
+
+    tsq = "websearch_to_tsquery('english', :q)"
+    sql = (
+        f"SELECT {cols}, COALESCE({cosine}, ts_rank_cd(content_tsv, {tsq})) FROM corpus_chunks "
+        f"WHERE {where} AND content_tsv @@ {tsq} "
+        f"ORDER BY ts_rank_cd(content_tsv, {tsq}) DESC, id LIMIT :cand"
+    )
+    base["q"] = lexical.or_query(query)
+    lanes.append(list((await session.execute(text(sql), base)).fetchall()))
+
+    rows: dict = {}
+    fused: dict[int, float] = {}
+    for lane in lanes:
+        for rank, row in enumerate(lane):
+            rows.setdefault(row[0], row)
+            fused[row[0]] = fused.get(row[0], 0.0) + 1.0 / (_RRF_K + rank)
+    best = sorted(fused, key=lambda i: fused[i], reverse=True)[:limit]
+    return [_hit(rows[i]) for i in best]
+
+
 async def search(
     session: AsyncSession,
     repo_id: int,
@@ -348,7 +433,7 @@ async def search(
     path_prefix: str | None = None,
     limit: int = 8,
 ) -> list[dict]:
-    """Semantic search over the corpus (vector cosine; lexical fallback).
+    """Hybrid search over one repo's corpus (vector cosine + full text).
 
     ``kind`` ('code'|'doc'), ``language`` and ``path_prefix`` narrow the scan.
     Returns ranked chunk hits with a trimmed snippet. Never raises.
@@ -356,56 +441,18 @@ async def search(
     limit = max(1, min(int(limit or 8), 30))
     if not query or not query.strip():
         return []
-
-    filters = ["repo_id = :r"]
-    params: dict[str, object] = {"r": repo_id, "lim": limit}
-    if kind:
-        filters.append("kind = :k")
-        params["k"] = _norm_kind(kind)
-    if language:
-        lang = language.strip().lower()
-        params["lang"] = _LANG_ALIASES.get(lang, lang)
-        filters.append("LOWER(language) = :lang")
-    if path_prefix:
-        prefix = path_prefix.strip().replace("\\", "/")
-        while prefix.startswith("./"):
-            prefix = prefix.removeprefix("./")
-        prefix = prefix.rstrip("/")
-        # Escape LIKE wildcards so `_` / `%` in a real path match literally.
-        escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        params["pp"] = escaped + "%"
-        filters.append("path LIKE :pp ESCAPE '\\'")
-    where = " AND ".join(filters)
-
+    clauses, params = _filters(kind, language, path_prefix)
     try:
-        emb = await embeddings.embed(query)
-        if emb is not None:
-            params["emb"] = str(list(emb))
-            sql = text(
-                f"SELECT path, language, kind, chunk_idx, content, "
-                f"       1 - (embedding <=> CAST(:emb AS vector)) AS similarity "
-                f"FROM corpus_chunks "
-                f"WHERE {where} AND embedding IS NOT NULL "
-                f"ORDER BY embedding <=> CAST(:emb AS vector) "
-                f"LIMIT :lim"
-            )
-            rows = (await session.execute(sql, params)).fetchall()
-            return [_hit(r, float(r[5])) for r in rows]
-
-        # No embedding model available → lexical full-text fallback.
-        params["q"] = query
-        sql = text(
-            f"SELECT path, language, kind, chunk_idx, content, "
-            f"       ts_rank(content_tsv, plainto_tsquery('english', :q)) AS rank "
-            f"FROM corpus_chunks "
-            f"WHERE {where} AND content_tsv @@ plainto_tsquery('english', :q) "
-            f"ORDER BY rank DESC LIMIT :lim"
+        hits = await _search(
+            session, ["repo_id = :r", *clauses], {**params, "r": repo_id}, query, limit
         )
-        rows = (await session.execute(sql, params)).fetchall()
-        return [_hit(r, float(r[5])) for r in rows]
     except Exception:
         logger.exception("corpus search failed (repo=%s)", repo_id)
+        await session.rollback()  # an aborted transaction would fail the caller's next query
         return []
+    for hit in hits:
+        del hit["repo_id"]
+    return hits
 
 
 async def search_repos(
@@ -416,68 +463,58 @@ async def search_repos(
     kind: str | None = None,
     language: str | None = None,
     limit: int = 8,
-    per_repo_limit: int = 6,
 ) -> list[dict]:
-    """Search several repositories at once, merged by score.
+    """:func:`search` over several repositories at once.
 
-    :func:`search` is unconditionally scoped to a single repo, which is right
-    for an agent working inside one checkout. The Ask Agent panel has the
-    opposite problem: the operator asks "where do we do X?" without knowing, or
-    caring, which repo it lives in.
+    An agent works inside one checkout; the Ask Agent panel has the opposite
+    problem: the operator asks "where do we do X?" without knowing, or caring,
+    which repo it lives in. One query ranks all repos together, so hits are
+    comparable (per-repo rankings are not).
 
     ``repo_ids=None`` searches every active repo. Each hit is tagged with its
     ``repo_id`` / ``repo_name`` so the answer can say where it came from.
-    Fan-out is sequential and bounded — a per-repo scan is sub-millisecond and
-    running them concurrently on one session would need a session each.
     Never raises, matching :func:`search`.
     """
     limit = max(1, min(int(limit or 8), 30))
     if not query or not query.strip():
         return []
 
+    scope, scope_params = (
+        ("id = ANY(:ids)", {"ids": list(repo_ids)}) if repo_ids else ("active", {})
+    )
+    clauses, params = _filters(kind, language, None)
     try:
-        if repo_ids:
-            rows = (
-                await session.execute(
-                    text("SELECT id, name FROM repos WHERE id = ANY(:ids)"),
-                    {"ids": list(repo_ids)},
-                )
-            ).fetchall()
-        else:
-            rows = (
-                await session.execute(text("SELECT id, name FROM repos WHERE active ORDER BY id"))
-            ).fetchall()
-    except Exception:
-        logger.exception("corpus cross-repo search: repo lookup failed")
-        return []
-
-    merged: list[dict] = []
-    for repo_id, repo_name in rows:
-        hits = await search(
-            session,
-            repo_id,
-            query,
-            kind=kind,
-            language=language,
-            limit=per_repo_limit,
+        rows = await session.execute(
+            text(f"SELECT id, name FROM repos WHERE {scope}"), scope_params
         )
-        for hit in hits:
-            hit["repo_id"] = repo_id
-            hit["repo_name"] = repo_name
-            merged.append(hit)
+        names = {r[0]: r[1] for r in rows.fetchall()}
+        if not names:
+            return []
+        hits = await _search(
+            session,
+            ["repo_id = ANY(:repos)", *clauses],
+            {**params, "repos": list(names)},
+            query,
+            limit,
+        )
+    except Exception:
+        logger.exception("corpus cross-repo search failed")
+        await session.rollback()
+        return []
+    for hit in hits:
+        hit["repo_name"] = names[hit["repo_id"]]
+    return hits
 
-    merged.sort(key=lambda h: h.get("score") or 0.0, reverse=True)
-    return merged[:limit]
 
-
-def _hit(row, score: float) -> dict:
+def _hit(row) -> dict:
     return {
-        "path": row[0],
-        "language": row[1],
-        "kind": row[2],
-        "chunk": row[3],
-        "score": round(score, 3),
-        "snippet": (row[4] or "")[:700],
+        "path": row[1],
+        "language": row[2],
+        "kind": row[3],
+        "chunk": row[4],
+        "score": round(float(row[7]), 3),
+        "snippet": (row[5] or "")[:700],
+        "repo_id": row[6],
     }
 
 

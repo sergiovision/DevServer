@@ -336,7 +336,7 @@ USER devserver
 
 EXPOSE 3200
 
-# /setup is the one route the first-boot middleware never intercepts and that
+# /setup is the one route the first-boot proxy never intercepts and that
 # renders without a database, so it answers 200 in both configured and
 # unconfigured states.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

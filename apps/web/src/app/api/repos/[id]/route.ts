@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { apiErrorResponse } from '@/lib/api-errors';
+import { maskRepoSecrets, SECRET_MASK } from '@/lib/secret-mask';
 import { invalidId, jsonError, parseRouteId, type RouteContext } from '@/lib/route-utils';
 
 /**
@@ -20,7 +21,7 @@ export async function GET(_request: NextRequest, context: RouteContext) {
     if (result.rows.length === 0) {
       return jsonError(404, 'Repo not found');
     }
-    return NextResponse.json(result.rows[0]);
+    return NextResponse.json(maskRepoSecrets(result.rows[0]));
   } catch (err) {
     return apiErrorResponse(err, `GET /api/repos/${id}`);
   }
@@ -45,7 +46,8 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     let paramIndex = 1;
 
     for (const key of allowed) {
-      if (body[key] !== undefined) {
+      // The masked token means "unchanged": the form never saw the real one.
+      if (body[key] !== undefined && body[key] !== SECRET_MASK) {
         sets.push(`${key} = $${paramIndex++}`);
         values.push(body[key]);
       }
@@ -67,7 +69,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       return jsonError(404, 'Repo not found');
     }
 
-    return NextResponse.json(result.rows[0]);
+    return NextResponse.json(maskRepoSecrets(result.rows[0]));
   } catch (err) {
     return apiErrorResponse(err, `PATCH /api/repos/${id}`);
   }

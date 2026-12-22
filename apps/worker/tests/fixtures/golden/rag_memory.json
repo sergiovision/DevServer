@@ -1,0 +1,281 @@
+{
+  "description": "Recall over agent_memory: which memory must come first for a task-like query.",
+  "baseline": {"hit@1": 1.0, "hit@3": 1.0, "mrr": 1.0},
+  "baseline_lexical": {"hit@1": 1.0, "hit@3": 1.0, "mrr": 1.0},
+  "memories": [
+    {
+      "id": "m-rrf",
+      "text": "Fused vector and lexical recall with Reciprocal Rank Fusion, k=60, in search_memory_hybrid."
+    },
+    {
+      "id": "m-ratelimit",
+      "text": "Codex returned HTTP 429 during long runs; retry_async now backs off exponentially before the next call."
+    },
+    {
+      "id": "m-worktree",
+      "text": "Stale git worktree metadata broke checkout; run git worktree prune before adding a new worktree."
+    },
+    {
+      "id": "m-telegram409",
+      "text": "Telegram getUpdates answered 409 Conflict because two instances polled with the same bot token."
+    },
+    {
+      "id": "m-pgqueuer",
+      "text": "PgQueuer must stay below 1.0: the hard reset changes the queue table schema the producer relies on."
+    },
+    {
+      "id": "m-ws",
+      "text": "WebSocket events stopped after a Postgres restart; the LISTEN connection has to be reopened."
+    },
+    {
+      "id": "m-budget",
+      "text": "Wall time budget counted time spent waiting for the repo lock; only agent and verifier time counts now."
+    },
+    {
+      "id": "m-preflight",
+      "text": "Preflight blocked a pull request because a fixture contained a fake AWS key; added the path to PREFLIGHT_IGNORE_PATTERNS."
+    },
+    {
+      "id": "m-tsbuildinfo",
+      "text": "Running tsc rewrites the tracked tsconfig.tsbuildinfo file; restore it before committing."
+    },
+    {
+      "id": "m-glm",
+      "text": "GLM reuses the Claude binary with ANTHROPIC_BASE_URL pointed at the Zhipu endpoint."
+    },
+    {
+      "id": "m-alpine",
+      "text": "Native node modules crashed on Alpine: build and runtime images must share glibc."
+    },
+    {
+      "id": "m-confluence",
+      "text": "Confluence import lost tables because the storage format was parsed as plain HTML."
+    },
+    {
+      "id": "m-sidebar",
+      "text": "Sidebar collapsed state is kept in localStorage under devserver.sidebar.collapsed."
+    },
+    {
+      "id": "m-plan",
+      "text": "Approved plans list files_to_touch; editing any other file is reported as scope creep."
+    },
+    {
+      "id": "m-a2a",
+      "text": "A2A push notifications resolve every address first to stop requests to private networks."
+    },
+    {
+      "id": "m-launchd",
+      "text": "The launchd service lost PATH, so the claude binary was not found; export it in service-run.sh."
+    },
+    {
+      "id": "m-compose",
+      "text": "host-db.yml must be the last compose overlay, otherwise hardened.yml declares postgres again."
+    },
+    {
+      "id": "m-session",
+      "text": "Resumed sessions receive only the failure hint; sending the whole context again exceeded vendor limits."
+    },
+    {
+      "id": "m-backup",
+      "text": "Backups contain a pg_dump, the settings table and the .env file."
+    },
+    {
+      "id": "m-pyver",
+      "text": "uv picked a newer Python and the virtualenv broke; pin the interpreter with UV_PYTHON."
+    },
+    {
+      "id": "m-dark",
+      "text": "Charts were unreadable in dark mode because axis colours were hardcoded."
+    },
+    {
+      "id": "m-dup-1",
+      "text": "Updated the README installation section."
+    },
+    {
+      "id": "m-dup-2",
+      "text": "Updated the README screenshots."
+    },
+    {
+      "id": "m-dup-3",
+      "text": "Fixed a typo in the settings page."
+    }
+  ],
+  "cases": [
+    {
+      "id": "fusion",
+      "feature": "F-RAG-01",
+      "input": "How are the vector and lexical recall lanes fused?",
+      "expect": [
+        "m-rrf"
+      ]
+    },
+    {
+      "id": "symbol",
+      "feature": "F-RAG-01",
+      "input": "search_memory_hybrid",
+      "expect": [
+        "m-rrf"
+      ]
+    },
+    {
+      "id": "429-long",
+      "feature": "F-RAG-01",
+      "input": "Fix the agent failing on long runs. The Codex vendor sometimes answers HTTP 429 and the task is marked failed although a later retry would have worked. Make the runner wait and try again.",
+      "expect": [
+        "m-ratelimit"
+      ]
+    },
+    {
+      "id": "worktree-long",
+      "feature": "F-RAG-01",
+      "input": "Task start fails for some repositories. Checkout prints that the worktree already exists even though the folder was removed. Investigate the stale metadata and make preparation robust.",
+      "expect": [
+        "m-worktree"
+      ]
+    },
+    {
+      "id": "telegram",
+      "feature": "F-RAG-01",
+      "input": "Telegram bot 409 Conflict getUpdates",
+      "expect": [
+        "m-telegram409"
+      ]
+    },
+    {
+      "id": "pgqueuer",
+      "feature": "F-RAG-01",
+      "input": "Upgrade PgQueuer to the 1.0 release",
+      "expect": [
+        "m-pgqueuer"
+      ]
+    },
+    {
+      "id": "ws",
+      "feature": "F-RAG-01",
+      "input": "dashboard live events stop after postgres restart",
+      "expect": [
+        "m-ws"
+      ]
+    },
+    {
+      "id": "budget",
+      "feature": "F-RAG-01",
+      "input": "wall time budget exceeded while waiting for lock",
+      "expect": [
+        "m-budget"
+      ]
+    },
+    {
+      "id": "env-ident",
+      "feature": "F-RAG-01",
+      "input": "PREFLIGHT_IGNORE_PATTERNS",
+      "expect": [
+        "m-preflight"
+      ]
+    },
+    {
+      "id": "tsbuildinfo",
+      "feature": "F-RAG-01",
+      "input": "tsconfig.tsbuildinfo shows up as modified",
+      "expect": [
+        "m-tsbuildinfo"
+      ]
+    },
+    {
+      "id": "glm",
+      "feature": "F-RAG-01",
+      "input": "Which binary and endpoint does GLM use?",
+      "expect": [
+        "m-glm"
+      ]
+    },
+    {
+      "id": "alpine",
+      "feature": "F-RAG-01",
+      "input": "Docker image crash: native node modules on Alpine",
+      "expect": [
+        "m-alpine"
+      ]
+    },
+    {
+      "id": "confluence",
+      "feature": "F-RAG-01",
+      "input": "Improve the Confluence import. Pages with tables arrive without the tables; people then have to copy the content by hand. Keep the storage format intact.",
+      "expect": [
+        "m-confluence"
+      ]
+    },
+    {
+      "id": "sidebar",
+      "feature": "F-RAG-01",
+      "input": "remember whether the sidebar is collapsed",
+      "expect": [
+        "m-sidebar"
+      ]
+    },
+    {
+      "id": "plan",
+      "feature": "F-RAG-01",
+      "input": "what happens when an agent edits a file outside files_to_touch",
+      "expect": [
+        "m-plan"
+      ]
+    },
+    {
+      "id": "a2a",
+      "feature": "F-RAG-01",
+      "input": "block push notifications to private networks",
+      "expect": [
+        "m-a2a"
+      ]
+    },
+    {
+      "id": "launchd",
+      "feature": "F-RAG-01",
+      "input": "claude binary not found when started by launchd",
+      "expect": [
+        "m-launchd"
+      ]
+    },
+    {
+      "id": "compose",
+      "feature": "F-RAG-01",
+      "input": "order of compose overlays hardened.yml and host-db.yml",
+      "expect": [
+        "m-compose"
+      ]
+    },
+    {
+      "id": "session",
+      "feature": "F-RAG-01",
+      "input": "Reduce prompt size on retries. When a session is resumed we should not repeat the whole context, because vendor limits are exceeded.",
+      "expect": [
+        "m-session"
+      ]
+    },
+    {
+      "id": "backup",
+      "feature": "F-RAG-01",
+      "input": "what is inside a backup archive with pg_dump",
+      "expect": [
+        "m-backup"
+      ]
+    },
+    {
+      "id": "python",
+      "feature": "F-RAG-01",
+      "input": "virtualenv broke after uv changed the Python version",
+      "expect": [
+        "m-pyver"
+      ]
+    },
+    {
+      "id": "dark",
+      "feature": "F-RAG-01",
+      "input": "axis colours in dark mode charts",
+      "expect": [
+        "m-dark"
+      ]
+    }
+  ]
+}

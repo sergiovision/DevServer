@@ -179,7 +179,8 @@ def _header(ctx: TaskContext) -> list[str]:
     parts = [
         f"You are {role}: {ctx.repo.name}",
         f"Branch: {ctx.branch_name}",
-        f"Task: {task.key} - {task.title}",
+        # One line: a title with line breaks could pose as the sections below.
+        f"Task: {task.key} - {' '.join(task.title.split())}",
         UNTRUSTED_RULE,
         "",
         "## Task Description",
@@ -205,7 +206,12 @@ def _context_blocks(ctx: TaskContext) -> list[str]:
         blocks = [compacted]
     else:
         evidence = ctx.evidence
-        blocks = [evidence.repo_map_text, evidence.reality_text, evidence.memory_text]
+        # Memories and facts are written by earlier agents and quote whatever
+        # those read, so they are evidence, never instructions.
+        memory_text = evidence.memory_text and wrap_untrusted(
+            "untrusted_evidence", evidence.memory_text
+        )
+        blocks = [evidence.repo_map_text, evidence.reality_text, memory_text]
     blocks.append(ctx.approved_plan_text)
     parts: list[str] = []
     for block in blocks:

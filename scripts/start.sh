@@ -40,15 +40,7 @@ preflight() {
 start_worker() {
   echo "Starting worker (${MODE})..."
 
-  # Create venv if missing: prefer `uv venv` (project standard), else python3 -m venv.
-  if [[ ! -f "${WORKER_DIR}/.venv/bin/activate" ]]; then
-    echo "  Creating Python venv..."
-    if command -v uv >/dev/null 2>&1; then
-      (cd "${WORKER_DIR}" && uv venv)
-    else
-      python3 -m venv "${WORKER_DIR}/.venv"
-    fi
-  fi
+  ensure_worker_venv
 
   # Install/refresh the worker package. Always invoke tools via the venv's
   # python (`python -m …`) or uv — never the `.venv/bin/pip` wrapper directly:
@@ -74,9 +66,18 @@ start_worker() {
 
   # Invoke uvicorn via `python -m` (not the .venv/bin/uvicorn wrapper) so a
   # stale console-script shebang in a moved venv can't break the launch.
+  # Loopback by default: the worker has no authentication. Exception: with the
+  # web tier in Docker on Linux, requests come in over the Docker bridge while
+  # local agents still use loopback, so it has to listen on both.
+  local bind="${WORKER_BIND:-127.0.0.1}"
+  if [[ -z "${WORKER_BIND:-}" && "$MODE" == "docker" && "$IS_LINUX" == "1" ]]; then
+    bind="0.0.0.0"
+    yellow "  Worker listens on every interface for the web container — firewall port ${WORKER_PORT}, or set WORKER_BIND."
+  fi
+
   PYTHONPATH="${WORKER_DIR}/src" \
     nohup "${WORKER_DIR}/.venv/bin/python" -m uvicorn src.main:app \
-      --host 0.0.0.0 --port "${WORKER_PORT}" \
+      --host "${bind}" --port "${WORKER_PORT}" \
       --app-dir "${WORKER_DIR}" \
       ${reload_flag} \
     >> "${DS_LOG_DIR}/worker.log" 2>&1 &

@@ -1,5 +1,6 @@
 import { query } from '@/lib/db';
 import { tryDbPage } from '@/lib/db-page';
+import { maskRepoSecrets } from '@/lib/secret-mask';
 import type { Repo } from '@/lib/types';
 import { RepoList } from '@/components/RepoList';
 import Link from 'next/link';
@@ -26,7 +27,7 @@ export default async function ReposPage() {
          ) cc ON cc.repo_id = r.id
         ORDER BY r.name`
     );
-    return result.rows;
+    return result.rows.map(maskRepoSecrets);
   });
 
   if (!r.ok) return r.panel;

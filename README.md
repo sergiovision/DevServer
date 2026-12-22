@@ -193,7 +193,7 @@ Every exit of an attempt is a `Verdict` (`SUCCEEDED`, `RETRY`, `ESCALATE`, `BLOC
 
 ## Quick Start
 
-You need Node.js 22+, Python 3.14+, PostgreSQL 16+ with `pgvector`, [`uv`](https://docs.astral.sh/uv/), and one agent CLI signed in (for example `claude login`).
+You need Node.js 22+, Python 3.14, PostgreSQL 16+ with `pgvector`, [`uv`](https://docs.astral.sh/uv/), and one agent CLI signed in (for example `claude login`).
 
 ```bash
 git clone https://github.com/sergiovision/DevServer.git
@@ -260,7 +260,7 @@ docs/           → architecture, design decisions, features, quick start, backu
 **Next:**
 
 - Make `pyright` blocking once the remaining basic-mode findings in older modules are fixed.
-- GPT-6.1 Sol / Terra, GPT-6 Luna and GPT-6 Pro in the registry as soon as the Codex CLI catalogue lists them.
+- GPT-6 Pro in the registry as soon as the Codex CLI catalogue lists it.
 
 **Left out, on purpose:**
 

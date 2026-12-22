@@ -23,6 +23,7 @@ import type { Task, TaskStatus, AgentVendor } from '@/lib/types';
 import { PRIORITY_COLORS, PRIORITY_LABELS } from '@/lib/types';
 import { taskMatchesStatus, taskMatchesTerms } from '@/lib/task-search';
 import { EmptyState } from '@/components/EmptyState';
+import { liveUpdatesUrl } from '@/lib/ws-url';
 import { api } from '@/lib/api-client';
 
 interface PipelineBoardProps {
@@ -191,7 +192,7 @@ export function PipelineBoard({
   // emits ``status_change``, so we debounce-refetch the full list on ANY
   // event — correct regardless of which event fired. No polling otherwise.
   useEffect(() => {
-    const wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:3200/api/ws';
+    const wsUrl = liveUpdatesUrl();
     let ws: WebSocket | null = null;
     let reconnect: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
