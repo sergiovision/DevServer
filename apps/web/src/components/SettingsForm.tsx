@@ -77,6 +77,10 @@ function buildDraft(raw: Record<string, unknown>) {
     memory_iterative_recall: Boolean(raw.memory_iterative_recall),
     // Auto-refresh the code/doc corpus on task success. Defaults on.
     corpus_auto_index: raw.corpus_auto_index !== false,
+    // 0 = the worker's built-in budget.
+    repo_map_max_chars: Number(raw.repo_map_max_chars || 0),
+    // 0 = keep worktrees forever, so an unset value must show the default.
+    worktree_retention_days: Number(raw.worktree_retention_days ?? 14),
   };
 }
 
@@ -140,6 +144,8 @@ export function SettingsForm({ settings: initial, section }: SettingsFormProps) 
         ['memory_archive_days', draft.memory_archive_days],
         ['memory_iterative_recall', draft.memory_iterative_recall],
         ['corpus_auto_index', draft.corpus_auto_index],
+        ['repo_map_max_chars', draft.repo_map_max_chars],
+        ['worktree_retention_days', draft.worktree_retention_days],
       ];
       await Promise.all(
         pairs.map(([key, value]) => api.put('/api/settings', { key, value })),
@@ -175,6 +181,18 @@ export function SettingsForm({ settings: initial, section }: SettingsFormProps) 
                       value={String(draft.max_concurrency)}
                       onChange={(e) => set('max_concurrency', parseInt(e.target.value) || 1)}
                     />
+                  </CCol>
+                  <CCol md={4}>
+                    <CFormLabel>Keep worktrees (days)</CFormLabel>
+                    <CFormInput
+                      type="number"
+                      min="0"
+                      value={String(draft.worktree_retention_days)}
+                      onChange={(e) => set('worktree_retention_days', parseInt(e.target.value) || 0)}
+                    />
+                    <small className="text-body-secondary">
+                      Finished tasks&apos; worktrees are removed after this. 0 = keep forever.
+                    </small>
                   </CCol>
                 </CRow>
 
@@ -292,6 +310,16 @@ export function SettingsForm({ settings: initial, section }: SettingsFormProps) 
                       onChange={(e) => set('corpus_auto_index', e.target.checked)}
                     />
                     <small className="text-body-secondary">Refresh code/doc search index after each task. On by default.</small>
+                  </CCol>
+                  <CCol md={3}>
+                    <CFormLabel className="mb-1">Repo map size (characters)</CFormLabel>
+                    <CFormInput
+                      type="number"
+                      min="0"
+                      value={String(draft.repo_map_max_chars)}
+                      onChange={(e) => set('repo_map_max_chars', parseInt(e.target.value) || 0)}
+                    />
+                    <small className="text-body-secondary">Cap on the repo map in each prompt. 0 = built-in default.</small>
                   </CCol>
                 </CRow>
               </div>

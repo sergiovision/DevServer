@@ -1,6 +1,10 @@
-"""How a failed attempt turns into the next step: retry, back off or escalate.
+"""How a failed attempt turns into the next step.
 
-A failure is classified (:mod:`services.error_classifier`) into a targeted
+A *provider* failure (:mod:`services.provider_failure`: quota, outage, missing
+CLI) says nothing about the work, so it never spends an attempt; the loop in
+:mod:`.phases` switches model or waits. A rejected API key stops the run.
+
+Everything else is failed *work*. It is classified (:mod:`services.error_classifier`) into a targeted
 hint for the next attempt's prompt. The same error class twice, or a "hard"
 class, means retrying the same model will not help, so the attempt loop is
 told to escalate (to the backup model, or to a failed task).
@@ -11,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from services import error_classifier
+from services import error_classifier, git_ops, provider_failure
 from services.agent_backends import AgentBackend, AgentResult
 from services.retry import Backoff
 
@@ -22,10 +26,12 @@ from .results import AttemptResult, Verdict
 
 logger = logging.getLogger(__name__)
 
-#: Pause before the next attempt after an ``api.rate_limit`` failure.
+#: Pauses for a provider limit that named no reset time, with no backup left.
 ATTEMPT_RATE_LIMIT_BACKOFF = Backoff(delays=(60, 120, 240))
 #: The same error class this many times means retrying will not help.
 ESCALATE_AFTER_REPEATS = 2
+#: Claude Code's words when ``--resume`` names a session it does not have.
+_LOST_SESSION = "No conversation found"
 
 
 def _is_max_turns(backend: AgentBackend, result: AgentResult) -> bool:
@@ -58,6 +64,14 @@ async def agent_failed(
         )
         return AttemptResult(Verdict.RETRY)
 
+    failure = provider_failure.detect(backend, result)
+    if failure is not None and not _is_login_problem(ctx, backend, failure):
+        return await _provider_failed(
+            ctx, backend, result, failure, run_id=run_id, attempt=attempt, duration_ms=duration_ms
+        )
+    if _LOST_SESSION in backend.error_text(result):
+        ctx.session_id = None  # resuming it again would fail the same way
+
     reason = "; ".join(result.errors) if result.errors else f"exit code {result.exit_code}"
     if result.subtype:
         reason = f"{result.subtype}: {reason}"
@@ -66,27 +80,125 @@ async def agent_failed(
 
     error_class = await _classify(ctx, result.raw_output, run_id=run_id, source=None)
     await store.finish_run(run_id, status="failed", error_log=reason[:500], duration_ms=duration_ms)
-
-    if error_class is not None and error_class.key == "api.rate_limit":
-        return await _back_off_after_rate_limit(ctx, run_id=run_id)
     return _retry_or_escalate(ctx, error_class)
 
 
-async def _back_off_after_rate_limit(ctx: TaskContext, *, run_id: int) -> AttemptResult:
-    hits = ctx.error_class_counts["api.rate_limit"]
-    if hits > len(ATTEMPT_RATE_LIMIT_BACKOFF.delays):
-        logger.warning("Rate limit: exhausted %d backoff retries, escalating", hits - 1)
-        return AttemptResult(Verdict.ESCALATE)
-    wait_seconds = ATTEMPT_RATE_LIMIT_BACKOFF.delay(hits - 1)
+def _is_login_problem(
+    ctx: TaskContext, backend: AgentBackend, failure: provider_failure.ProviderFailure
+) -> bool:
+    """A credential error on a subscription run: there is no API key to reject."""
+    return failure.key == provider_failure.KEY_REJECTED and not backend.requires_api_key(
+        ctx.billing_mode
+    )
+
+
+async def _provider_failed(
+    ctx: TaskContext,
+    backend: AgentBackend,
+    result: AgentResult,
+    failure: provider_failure.ProviderFailure,
+    *,
+    run_id: int,
+    attempt: int,
+    duration_ms: int,
+) -> AttemptResult:
+    """Record a provider failure. ``ctx.error_context`` stays about the work."""
+    logger.warning("Provider failure on attempt %d: %s (%s)", attempt, failure.key, failure.detail)
+    ctx.log.write(f"\n[Attempt {attempt}] {failure.key}: {failure.detail}\n")
     await store.emit_event(
         ctx.task.id,
         run_id,
-        "log_line",
-        {"line": f"[rate_limit] backoff {wait_seconds:.0f}s (hit #{hits})", "stream": "stderr"},
+        "error_classified",
+        {
+            "class": failure.key,
+            "severity": "provider",
+            "hint": failure.detail,
+            "vendor": backend.vendor,
+            "reset_at": failure.reset_at.isoformat() if failure.reset_at else None,
+        },
     )
-    ctx.log.note("rate_limit", f"sleeping {wait_seconds:.0f}s before retry")
+    await store.finish_run(
+        run_id,
+        status="failed",
+        error_log=f"{failure.key}: {failure.detail}"[:500],
+        duration_ms=duration_ms,
+        claude_output=result.raw_output[-50_000:],
+    )
+
+    if failure.key == provider_failure.KEY_REJECTED:
+        reason = (
+            f"{backend.label} rejected the API key (wrong, revoked or out of credit). "
+            f"Fix {backend.api_key_env} and run the task again. {failure.detail}"
+        )
+        await store.emit_event(
+            ctx.task.id, run_id, "api_key_rejected", {"vendor": backend.vendor, "error": reason}
+        )
+        return AttemptResult(Verdict.KEY_REJECTED, reason=reason)
+
+    reason = f"{failure.key} on {backend.vendor}/{ctx.model}: {failure.detail}"
+    if failure.key == provider_failure.CONTEXT_OVERFLOW:
+        return AttemptResult(Verdict.CONTEXT_OVERFLOW, reason=reason)
+    if result.num_turns > 0:
+        ctx.session_id = result.session_id  # the work so far is in this session
+    return AttemptResult(
+        Verdict.PROVIDER_FAILED,
+        reason=reason,
+        reset_at=failure.reset_at,
+        transient=failure.key in (provider_failure.RATE_LIMIT, provider_failure.OUTAGE),
+    )
+
+
+async def wait_out_provider(ctx: TaskContext, result: AttemptResult) -> bool:
+    """Pause for a passing limit or outage. False when waiting is pointless."""
+    if not result.transient or result.reset_at is not None:
+        return False
+    if ctx.provider_waits >= len(ATTEMPT_RATE_LIMIT_BACKOFF.delays):
+        logger.warning("Provider still unavailable after %d waits", ctx.provider_waits)
+        return False
+    wait_seconds = ATTEMPT_RATE_LIMIT_BACKOFF.delay(ctx.provider_waits)
+    ctx.provider_waits += 1
+    await store.emit_event(
+        ctx.task.id,
+        None,
+        "log_line",
+        {
+            "line": f"[provider] waiting {wait_seconds:.0f}s (#{ctx.provider_waits})",
+            "stream": "stderr",
+        },
+    )
+    ctx.log.note("provider", f"sleeping {wait_seconds:.0f}s before trying again")
     await asyncio.sleep(wait_seconds)
+    return True
+
+
+async def commit_failed(
+    ctx: TaskContext, error: git_ops.CommitFailedError, *, run_id: int, attempt: int
+) -> AttemptResult:
+    """The agent finished but its changes could not be committed."""
+    logger.error("Commit failed on attempt %d: %s", attempt, error)
+    ctx.log.write(f"\n[Attempt {attempt}] COMMIT FAILED: {error}\n")
+    ctx.error_context = (
+        "## Previous Attempt Not Committed\n"
+        "Your changes are still in the working tree, but committing them failed. Make the "
+        "commit succeed (fix what the hook reports) without discarding the work.\n\n"
+        f"{str(error)[-3000:]}"
+    )
+    await store.finish_run(run_id, status="failed", error_log=str(error)[:5000])
+    await store.emit_event(
+        ctx.task.id, run_id, "error", {"error": str(error)[:2000], "attempt": attempt}
+    )
     return AttemptResult(Verdict.RETRY)
+
+
+async def delivery_failed(
+    ctx: TaskContext, error: git_ops.DeliveryError, *, run_id: int
+) -> AttemptResult:
+    """The remote refused verified work; no other attempt or model can fix that."""
+    logger.error("Delivery of %s failed: %s", ctx.task.key, error)
+    ctx.log.note("delivery", f"FAILED — {error}")
+    await store.finish_run(run_id, status="failed", error_log=f"delivery failed: {error}"[:5000])
+    await store.emit_event(ctx.task.id, run_id, "error", {"error": f"delivery failed: {error}"})
+    return AttemptResult(Verdict.DELIVERY_FAILED, reason=f"Delivery failed: {error}")
 
 
 async def _classify(

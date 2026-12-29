@@ -220,13 +220,16 @@ export function buildArtifacts(
   return artifacts;
 }
 
-/** Fetch the most recent run for a task, or null when it has never run. */
+/**
+ * Fetch the most recent attempt of a task, or null when it has never run.
+ * A side pass (`phase` set) shares its attempt number but carries no result.
+ */
 export async function fetchLatestRun(taskId: number): Promise<RunRow | null> {
   const res = await query<RunRow>(
     `SELECT attempt, status, branch, pr_url, cost_usd, duration_ms, turns,
             error_log, claude_output, plan_json, started_at, finished_at
        FROM task_runs WHERE task_id = $1
-      ORDER BY attempt DESC LIMIT 1`,
+      ORDER BY attempt DESC, phase IS NOT NULL, id DESC LIMIT 1`,
     [taskId],
   );
   return res.rows[0] ?? null;

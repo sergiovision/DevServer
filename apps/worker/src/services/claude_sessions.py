@@ -328,16 +328,16 @@ def _task_key_from_path(cwd: str) -> str | None:
 
     Fallback for sessions whose id never made it into ``task_runs`` (a run that
     crashed before the id was parsed out of the CLI's JSON envelope). Covers
-    the two layouts the runners use: ``{worktree_dir}/{TASK-KEY}`` for heavy
-    tasks and ``{log_dir}/skill-work-{TASK-KEY}`` for light ones.
+    the two layouts the runners use: ``{worktree_dir}/{repo}/{TASK-KEY}`` for
+    tasks with a repo and ``{log_dir}/skill-work-{TASK-KEY}`` for light ones.
     """
     if not cwd:
         return None
     wt = (settings.worktree_dir or "").rstrip("/")
     if wt and cwd.startswith(wt + "/"):
-        seg = cwd[len(wt) + 1 :].split("/", 1)[0]
-        if seg and not seg.startswith("."):
-            return seg
+        segments = cwd[len(wt) + 1 :].split("/")
+        if len(segments) > 1 and segments[1] and not segments[1].startswith("."):
+            return segments[1]
     base = os.path.basename(cwd.rstrip("/"))
     if base.startswith("skill-work-"):
         return base[len("skill-work-") :] or None

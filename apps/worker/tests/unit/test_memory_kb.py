@@ -123,7 +123,7 @@ def test_corpus_iter_files_skips_vendored(tmp_path):
 def test_corpus_repo_root_local_and_remote(tmp_path):
     assert corpus.repo_root("local", str(tmp_path), "demo") == str(tmp_path)
     assert corpus.repo_root("local", "", "demo") is None
-    assert corpus.repo_root("gitea", "", "demo").endswith("demo")
+    assert corpus.repo_root("gitea", "", "demo").endswith("demo/.base")
 
 
 @pytest.mark.asyncio

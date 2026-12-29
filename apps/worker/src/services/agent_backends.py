@@ -48,6 +48,7 @@ import os
 import re
 import shutil
 import sys
+import tomllib
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import ClassVar
@@ -357,6 +358,11 @@ class AgentResult:
     subtype: str = ""
     errors: list[str] = field(default_factory=list)
     error: str | None = None  # populated on timeout / hard CLI failure
+    #: The CLI flagged its own ``result`` text as an error message.
+    is_error: bool = False
+    #: The vendor CLI could not be found or installed; nothing ran.
+    not_installed: bool = False
+    stderr: str = ""
     # Token usage as the CLI reported it (0 when the vendor reports none).
     # Feeds the dashboard's tokens/s and tokens-per-task analytics via the
     # ``cost_update`` event; never used for billing decisions.
@@ -364,6 +370,20 @@ class AgentResult:
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
     output_tokens: int = 0
+
+    @property
+    def total_tokens(self) -> int:
+        return (
+            self.input_tokens
+            + self.output_tokens
+            + self.cache_read_tokens
+            + self.cache_write_tokens
+        )
+
+    @property
+    def resident_tokens(self) -> int:
+        """Estimated context carried on each turn: cached tokens per turn."""
+        return (self.cache_read_tokens + self.cache_write_tokens) // max(self.num_turns, 1)
 
     def to_dict(self) -> dict:
         """Return the legacy dict shape agent_runner already consumes."""
@@ -500,28 +520,47 @@ class AgentBackend(ABC):
         mcp_config_path: str | None = None,
         stream_json: bool = False,
         extra_args: list[str] | None = None,
+        disallowed_tools: str = "",
     ) -> list[str]:
         """Return argv for a subprocess.exec invocation.
 
-        The last three arguments exist for the Ask Agent panel, which needs
-        capabilities no task run does, and all three default to off so task
-        behaviour is untouched:
+        The last four arguments are optional capabilities, all off by default:
 
         - ``mcp_config_path`` — mount a specific MCP server file and *only*
-          that file, so the assistant sees exactly the tools DevServer granted
-          it rather than whatever the operator has configured globally.
+          that file, so the agent sees exactly the tools DevServer granted
+          it rather than whatever the operator has configured globally. Task
+          runs pass an empty file: every inherited tool schema would be
+          re-billed on each turn.
         - ``stream_json`` — ask for incremental structured output instead of a
           single JSON blob at exit, so the panel can render tokens and tool
           activity as they happen.
         - ``extra_args`` — escape hatch for vendor-specific flags.
+        - ``disallowed_tools`` — comma-separated tools to remove from the
+          agent's context altogether (one-shot completions need none).
 
         A backend whose CLI cannot do one of these ignores it; callers must
-        treat all three as best-effort.
+        treat all four as best-effort.
         """
 
     #: Name of the env var this vendor uses for its API key. Subclasses
     #: override so that ``billing_mode='max'`` can strip it uniformly.
     api_key_env: str = ""
+
+    #: Other env vars this vendor's CLI accepts instead of ``api_key_env``.
+    api_key_fallback_envs: tuple[str, ...] = ()
+
+    def requires_api_key(self, billing_mode: str) -> bool:
+        """Whether a run in ``billing_mode`` is billed to an API key."""
+        return billing_mode != "max" and bool(self.api_key_env)
+
+    def has_api_key(self) -> bool:
+        """True when a key actually reaches the CLI's environment.
+
+        Without one the CLI silently uses its stored subscription login.
+        """
+        env = self.build_env("api")
+        env = os.environ if env is None else env
+        return any(env.get(name) for name in (self.api_key_env, *self.api_key_fallback_envs))
 
     # ── Environment ─────────────────────────────────────────────────────
     def build_env(self, billing_mode: str = "api") -> dict[str, str] | None:
@@ -550,6 +589,16 @@ class AgentBackend(ABC):
         if exit_code == 0:
             return False
         return False
+
+    # ── Error channel ───────────────────────────────────────────────────
+    def error_text(self, result: AgentResult) -> str:
+        """What the CLI itself said went wrong — never the agent's transcript.
+
+        Provider failures (quota, rejected key, context overflow) are matched
+        against this text only: a transcript may quote any of those phrases
+        from the code or logs the agent was reading.
+        """
+        return "\n".join(filter(None, [result.error, *result.errors, result.stderr]))
 
     # ── Output parsing ──────────────────────────────────────────────────
     @abstractmethod
@@ -626,6 +675,7 @@ class ClaudeBackend(AgentBackend):
         mcp_config_path: str | None = None,
         stream_json: bool = False,
         extra_args: list[str] | None = None,
+        disallowed_tools: str = "",
     ) -> list[str]:
         # POSIX (macOS/Linux): prompt is the positional after ``-p`` — the
         # original, proven delivery. Windows: prompt goes on stdin (see
@@ -661,6 +711,8 @@ class ClaudeBackend(AgentBackend):
             # --strict-mcp-config suppresses ~/.claude.json and any project
             # .mcp.json, so the subprocess sees only this file's servers.
             cmd.extend(["--mcp-config", mcp_config_path, "--strict-mcp-config"])
+        if disallowed_tools:
+            cmd.extend(["--disallowedTools", disallowed_tools])
         if session_id:
             cmd.extend(["--resume", session_id])
         if extra_args:
@@ -674,6 +726,15 @@ class ClaudeBackend(AgentBackend):
             _CLAUDE_RATE_LIMIT_RE.search(stderr)
         )
 
+    def error_text(self, result: AgentResult) -> str:
+        # Claude Code reports API errors as the ``result`` of a run flagged
+        # ``is_error``, or as bare text when it never took a turn. Otherwise
+        # ``result`` is the agent's own last message and is left out.
+        text = super().error_text(result)
+        if result.is_error or result.num_turns == 0:
+            text = f"{text}\n{result.result}"
+        return text
+
     def parse_output(self, raw_output: str, prior_session_id: str | None) -> AgentResult:
         res = AgentResult(
             raw_output=raw_output,
@@ -686,6 +747,7 @@ class ClaudeBackend(AgentBackend):
             res.num_turns = int(data.get("num_turns", 0) or 0)
             res.session_id = data.get("session_id", prior_session_id) or prior_session_id
             res.subtype = data.get("subtype", "") or ""
+            res.is_error = data.get("is_error") is True
             errors = data.get("errors", [])
             if isinstance(errors, list):
                 res.errors = [str(e) for e in errors]
@@ -769,6 +831,7 @@ class AntigravityBackend(AgentBackend):
     # new secret is needed. ``agy`` itself reads ``ANTIGRAVITY_API_KEY``; we
     # bridge the two in :meth:`build_env`.
     api_key_env = "GEMINI_API_KEY"
+    api_key_fallback_envs = ("ANTIGRAVITY_API_KEY",)
 
     #: ``agy``'s own documented API-key env var. In ``api`` mode we populate
     #: it from ``GEMINI_API_KEY`` so the existing key keeps working.
@@ -883,6 +946,7 @@ class AntigravityBackend(AgentBackend):
         mcp_config_path: str | None = None,
         stream_json: bool = False,
         extra_args: list[str] | None = None,
+        disallowed_tools: str = "",
     ) -> list[str]:
         # AUTONOMOUS / HEADLESS — these flags are mandatory. Do not remove:
         #   -p <prompt>                     non-interactive print mode (else a TUI).
@@ -894,7 +958,11 @@ class AntigravityBackend(AgentBackend):
         #
         # session_id: ``agy`` print mode emits no conversation ID to capture, so
         #   each invocation runs fresh (resume is interactive-only). Same as Codex.
-        # max_turns / allowed_tools: ``agy`` has no equivalent flags — ignored.
+        # max_turns / allowed_tools / disallowed_tools: ``agy`` has no equivalent
+        #   flags — ignored.
+        # mcp_config_path: ``agy`` has no per-run MCP flag either. Its servers come
+        #   from its own global config (``agy mcp disable <name>`` turns one off),
+        #   so a task run on this vendor still sees the host's servers.
         cmd = [
             self.bin_argv0(),
             "-p",
@@ -915,6 +983,16 @@ class AntigravityBackend(AgentBackend):
         return bool(_GEMINI_RATE_LIMIT_RE.search(stdout)) or bool(
             _GEMINI_RATE_LIMIT_RE.search(stderr)
         )
+
+    #: ``agy`` mixes its errors into the plain-text reply. A run that died on
+    #: one prints little else; anything longer is treated as the agent's answer.
+    _ERROR_ONLY_OUTPUT_CHARS = 500
+
+    def error_text(self, result: AgentResult) -> str:
+        text = super().error_text(result)
+        if len(result.result) <= self._ERROR_ONLY_OUTPUT_CHARS:
+            text = f"{text}\n{result.result}"
+        return text
 
     def parse_output(self, raw_output: str, prior_session_id: str | None) -> AgentResult:
         """``agy`` print mode emits the assistant's reply as plain text.
@@ -963,6 +1041,24 @@ _OPENAI_RATE_LIMIT_RE = re.compile(
 )
 
 
+#: Server names Codex accepts; anything else cannot be a ``-c`` dotted path.
+_CODEX_MCP_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _codex_host_mcp_servers() -> list[str]:
+    """MCP servers defined in the host's ``$CODEX_HOME/config.toml``."""
+    home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+    try:
+        with open(os.path.join(home, "config.toml"), "rb") as config:
+            servers = tomllib.load(config).get("mcp_servers")
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        logger.debug("No readable Codex config: %s", exc)
+        return []
+    if not isinstance(servers, dict):
+        return []
+    return [name for name in servers if _CODEX_MCP_NAME_RE.match(name)]
+
+
 class OpenAIBackend(AgentBackend):
     """OpenAI Codex CLI backend (codex-cli ≥ 0.120)."""
 
@@ -974,6 +1070,7 @@ class OpenAIBackend(AgentBackend):
     # OPENAI_API_KEY remains the project's direct HTTP/Azure setting. Codex's
     # documented automation variable is CODEX_API_KEY; build_env bridges them.
     api_key_env = "OPENAI_API_KEY"
+    api_key_fallback_envs = ("CODEX_API_KEY",)
 
     def build_env(self, billing_mode: str = "api") -> dict[str, str] | None:
         """Build a Codex environment without leaking API auth into Max runs."""
@@ -1013,11 +1110,13 @@ class OpenAIBackend(AgentBackend):
         mcp_config_path: str | None = None,
         stream_json: bool = False,
         extra_args: list[str] | None = None,
+        disallowed_tools: str = "",
     ) -> list[str]:
-        # mcp_config_path is accepted but unused: codex mounts MCP servers via
-        # repeatable `-c mcp_servers.<name>.command=...` TOML overrides rather
-        # than a config file, so wiring it needs a translation step. Until then
-        # the assistant treats codex as a text-only vendor.
+        # mcp_config_path means "only these servers". Codex has no strict flag
+        # and no config-file argument, so the host's servers are switched off
+        # one by one (`-c mcp_servers.<name>.enabled=false`). The file's own
+        # servers are not mounted: that needs a translation into TOML
+        # overrides, and until then the assistant treats codex as text-only.
         # Azure AI Foundry routing. When OPENAI_BASE_URL is set we assume
         # the user wants an OpenAI-compatible alternative endpoint (Azure
         # is the only supported case today). Rather than ask the user to
@@ -1044,6 +1143,10 @@ class OpenAIBackend(AgentBackend):
         if model:
             resolved = model if base_url else self._LEGACY_MODEL_ALIASES.get(model, model)
             cmd.extend(["--model", resolved])
+
+        if mcp_config_path:
+            for name in _codex_host_mcp_servers():
+                cmd.extend(["-c", f"mcp_servers.{name}.enabled=false"])
 
         if base_url:
             # Azure wants the ``/openai`` suffix appended when it's not
@@ -1247,6 +1350,9 @@ class GLMBackend(ClaudeBackend):
         "(register at https://open.bigmodel.cn)"
     )
 
+    def requires_api_key(self, billing_mode: str) -> bool:
+        return True  # there is no subscription login to fall back to
+
     #: Zhipu's Anthropic-compatible endpoint. Overridable via ``GLM_BASE_URL``.
     default_base_url = "https://open.bigmodel.cn/api/anthropic"
 
@@ -1311,6 +1417,27 @@ def get_backend(vendor: str | None) -> AgentBackend:
     if vendor:
         logger.warning("Unknown agent vendor %r, falling back to anthropic", vendor)
     return _BACKENDS[DEFAULT_VENDOR]
+
+
+def find_model(alias: str, *, preferred_vendor: str) -> tuple[str, str] | None:
+    """The ``(vendor, model)`` a short name in a task's text stands for.
+
+    Accepts a registry ID, a floating alias, a bare family name (``haiku``,
+    ``gpt-luna``) and an explicit ``vendor/model``. When several vendors serve
+    the model, ``preferred_vendor`` wins. None when nothing matches.
+    """
+    token = alias.strip().lower()
+    vendor, slash, model = token.partition("/")
+    if slash and vendor in _BACKENDS and model:
+        return vendor, model
+    for candidate in dict.fromkeys((preferred_vendor, *VENDOR_MODELS)):
+        catalogue = _catalogue(candidate)
+        if token in catalogue:
+            return candidate, token
+        for spelling in (token, f"{token}-latest", f"gpt-{token}-latest"):
+            if resolve_model(candidate, spelling) in catalogue:
+                return candidate, spelling
+    return None
 
 
 def list_vendors() -> list[dict]:

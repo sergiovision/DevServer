@@ -116,7 +116,7 @@ def _repo_root_free(repo: Repo) -> str | None:
             return git_ops.resolve_local_root(repo.gitea_url)
         except RuntimeError:
             return None
-    return git_ops.get_worktree_path(repo.name)
+    return git_ops.worktrees_dir(repo.name)
 
 
 def _path_under(requested: str, root: str | None) -> bool:

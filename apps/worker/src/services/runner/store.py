@@ -71,7 +71,8 @@ async def consume_continuation(task_id: int) -> str | None:
             await db.execute(
                 text(
                     "SELECT session_id FROM task_runs "
-                    "WHERE task_id = :tid AND session_id IS NOT NULL "
+                    # A side pass ran on another model; its session is not the task's.
+                    "WHERE task_id = :tid AND session_id IS NOT NULL AND phase IS NULL "
                     "ORDER BY id DESC LIMIT 1"
                 ),
                 {"tid": task_id},
@@ -82,9 +83,24 @@ async def consume_continuation(task_id: int) -> str | None:
     return session_id
 
 
-async def start_run(task_id: int, *, attempt: int, branch: str) -> int:
+async def finished_phases(task_id: int) -> list[str]:
+    """Side passes of the task that completed, by their ``phase`` label."""
     async with async_session() as db:
-        run = TaskRun(task_id=task_id, attempt=attempt, branch=branch, status="started")
+        rows = await db.execute(
+            text(
+                "SELECT DISTINCT phase FROM task_runs "
+                "WHERE task_id = :tid AND phase IS NOT NULL AND status = 'success'"
+            ),
+            {"tid": task_id},
+        )
+        return [row[0] for row in rows]
+
+
+async def start_run(task_id: int, *, attempt: int, branch: str, phase: str | None = None) -> int:
+    async with async_session() as db:
+        run = TaskRun(
+            task_id=task_id, attempt=attempt, branch=branch, status="started", phase=phase
+        )
         db.add(run)
         await db.commit()
         await db.refresh(run)

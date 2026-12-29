@@ -27,8 +27,13 @@ DEFAULT_PUSHED_MEMORIES = 2
 
 
 async def build_repo_map(ctx: TaskContext) -> None:
+    async with async_session() as db:
+        max_chars = await app_settings.get_int_setting(db, "repo_map_max_chars", 0)
     try:
-        text, stats = repo_map.build_repo_map(ctx.worktree_path)
+        text, stats = repo_map.build_repo_map(
+            ctx.worktree_path,
+            max_chars=max_chars if max_chars > 0 else repo_map.DEFAULT_MAX_CHARS,
+        )
     except OSError, ValueError:
         logger.exception("repo_map generation failed for %s", ctx.task.key)
         return

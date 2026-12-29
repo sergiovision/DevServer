@@ -120,7 +120,7 @@ async def predict_outcome_similar(
                 text(
                     """
                 SELECT t.id, t.task_key, t.title, t.status,
-                       BOOL_OR(tr.status = 'success')   AS succeeded,
+                       BOOL_OR(tr.status = 'success' AND tr.phase IS NULL) AS succeeded,
                        COALESCE(SUM(tr.duration_ms), 0) AS duration_ms,
                        COALESCE(SUM(tr.turns), 0)       AS turns
                 FROM tasks t
@@ -143,7 +143,8 @@ async def predict_outcome_basic(session: AsyncSession, repo_id: int) -> dict | N
     """Repo-level success/duration baseline from ``task_runs``. Never raises.
 
     A task counts as "succeeded" if any of its runs reached ``status='success'``
-    (the terminal success state the agent runner writes). Only tasks that have
+    (the terminal success state the agent runner writes); a side pass is not the
+    task's result and does not count. Only tasks that have
     at least one run are considered, so freshly-created tasks don't dilute the
     rate.
     """
@@ -154,7 +155,7 @@ async def predict_outcome_basic(session: AsyncSession, repo_id: int) -> dict | N
                     """
                 WITH per_task AS (
                     SELECT t.id,
-                           BOOL_OR(tr.status = 'success') AS succeeded,
+                           BOOL_OR(tr.status = 'success' AND tr.phase IS NULL) AS succeeded,
                            COALESCE(SUM(tr.duration_ms), 0) AS dur,
                            COALESCE(SUM(tr.turns), 0)       AS turns
                     FROM tasks t

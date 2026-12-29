@@ -19,7 +19,7 @@ export async function POST(request: NextRequest) {
       name, gitea_url, gitea_owner, gitea_repo, clone_url,
       default_branch = 'main', build_cmd, test_cmd, lint_cmd, pre_cmd,
       claude_model, claude_allowed_tools, gitea_token, max_retries = 3,
-      timeout_minutes = 30, active = true,
+      timeout_minutes = 30, active = true, inherit_mcp = false,
     } = body;
 
     // Provider: honour an explicit value, else sniff the clone URL host so a
@@ -57,8 +57,8 @@ export async function POST(request: NextRequest) {
       `INSERT INTO repos (
         name, gitea_url, gitea_owner, gitea_repo, clone_url, default_branch,
         build_cmd, test_cmd, lint_cmd, pre_cmd, claude_model, claude_allowed_tools,
-        gitea_token, provider, max_retries, timeout_minutes, active
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+        gitea_token, provider, max_retries, timeout_minutes, active, inherit_mcp
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
       RETURNING *`,
       [
         // gitea_url / gitea_owner / gitea_repo / clone_url are NOT NULL
@@ -67,7 +67,7 @@ export async function POST(request: NextRequest) {
         name, gitea_url || '', gitea_owner || '', gitea_repo || '', clone_url || '',
         default_branch, build_cmd || null, test_cmd || null, lint_cmd || null, pre_cmd || null,
         claude_model || null, claude_allowed_tools || null, gitea_token === SECRET_MASK ? '' : gitea_token || '', provider,
-        max_retries, timeout_minutes, active,
+        max_retries, timeout_minutes, active, inherit_mcp,
       ],
     );
 

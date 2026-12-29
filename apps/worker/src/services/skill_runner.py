@@ -78,13 +78,19 @@ async def run_lightweight_task(
         workspace = _Workspace(artifact_dir, artifact_dir, repo_note="")
         succeeded = await _run(task, workspace, claude_mode, turns, session_id)
     else:
-        async with repo_lock.hold(repo.name, owner=task.key):
+        # In the operator's folder a light task keeps the repo to itself; in
+        # its own worktree it runs beside anything.
+        mode = repo_lock.LeaseMode.EXCLUSIVE if repo.is_local else repo_lock.LeaseMode.PARALLEL
+        async with repo_lock.hold(repo_lock.Claim(repo.name, task.key, mode)):
+            succeeded = False
             workspace = await _checkout(task, repo, artifact_dir)
             try:
-                succeeded = await _run(task, workspace, claude_mode, turns, session_id)
+                succeeded = await _run(
+                    task, workspace, claude_mode, turns, session_id, inherit_mcp=repo.inherit_mcp
+                )
             finally:
-                if not repo.is_local:
-                    await git_ops.reset_worktree(repo.name, repo.default_branch)
+                if succeeded and not repo.is_local:
+                    await git_ops.remove_task_worktree(repo.name, task.key)
 
     # Outside the repo lock so a follow-up in the same repo is not blocked by
     # its own trigger. Never raises; a task without an action is one query.
@@ -138,6 +144,8 @@ async def _run(
     billing_mode: str,
     max_turns: int | None,
     session_id: str | None,
+    *,
+    inherit_mcp: bool = False,
 ) -> bool:
     with TaskLog(settings.log_dir, task.key) as log:
         log.banner(f"Task {task.key} ({task.task_type}) started")
@@ -163,6 +171,7 @@ async def _run(
                     billing_mode=billing_mode,
                     max_turns=max_turns,
                     task_key=task.key,
+                    inherit_mcp=inherit_mcp,
                 )
             )
         except asyncio.CancelledError:

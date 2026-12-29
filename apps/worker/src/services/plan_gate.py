@@ -23,9 +23,10 @@ from dataclasses import dataclass
 from sqlalchemy import text
 
 from models.base import async_session
-from services import agent_backends, app_settings, git_ops
+from services import app_settings, git_ops
+from services.agent_backends import AgentResult
 from services.notify import notify
-from services.runner import agent_call, store
+from services.runner import side_passes, store
 from services.runner.context import TaskContext
 
 logger = logging.getLogger(__name__)
@@ -58,13 +59,22 @@ class Plan:
             "risks": list(self.risks),
         }
 
-    def render_for_prompt(self) -> str:
-        lines = ["## Approved Plan", "The operator approved this plan. Implement it.", ""]
+    def render_for_prompt(self, *, approved: bool = True) -> str:
+        lines = (
+            ["## Approved Plan", "The operator approved this plan. Implement it.", ""]
+            if approved
+            else ["## Plan", "Drafted for this task by a separate planning run. Follow it.", ""]
+        )
         lines += [f"Summary: {self.summary}"]
         if self.steps:
             lines += ["", "Steps:", *(f"{n}. {step}" for n, step in enumerate(self.steps, 1))]
         if self.files_to_touch:
-            lines += ["", "Files you may change (others are out of scope):"]
+            heading = (
+                "Files you may change (others are out of scope):"
+                if approved
+                else "Files expected to change:"
+            )
+            lines += ["", heading]
             lines += [f"- {path}" for path in self.files_to_touch]
         if self.risks:
             lines += ["", "Known risks:", *(f"- {risk}" for risk in self.risks)]
@@ -132,22 +142,23 @@ def _planning_prompt(ctx: TaskContext) -> str:
     )
 
 
-async def _draft_plan(ctx: TaskContext, *, run_id: int) -> Plan | None:
-    result = await agent_call.run_agent(
-        agent_call.AgentInvocation(
-            backend=agent_backends.get_backend(ctx.task.vendor),
-            worktree_path=ctx.worktree_path,
-            prompt=_planning_prompt(ctx),
-            model=ctx.model,
-            allowed_tools=PLAN_TOOLS,
-            session_id=None,
-            timeout_minutes=PLAN_TIMEOUT_MINUTES,
-            task_id=ctx.task.id,
-            run_id=run_id,
-            billing_mode=ctx.billing_mode,
-            max_turns=PLAN_MAX_TURNS,
-        )
+async def _draft_plan(ctx: TaskContext) -> tuple[Plan | None, int]:
+    """Have the planning model write the plan; also returns its run id."""
+    outcome = await side_passes.run_pass(
+        ctx,
+        phase=side_passes.PLANNING,
+        alias=ctx.task.phase_models.planning,
+        prompt=_planning_prompt(ctx),
+        limits=side_passes.PassLimits(PLAN_TOOLS, PLAN_MAX_TURNS, PLAN_TIMEOUT_MINUTES),
+        attempt=0,
     )
+    plan = await _usable_plan(ctx, outcome.agent)
+    if plan is None:
+        await store.finish_run(outcome.run_id, status="failed", error_log="no usable plan")
+    return plan, outcome.run_id
+
+
+async def _usable_plan(ctx: TaskContext, result: AgentResult) -> Plan | None:
     if result.exit_code != 0:
         ctx.log.note("plan_gate", f"planning run failed (exit {result.exit_code})")
         return None
@@ -193,14 +204,12 @@ async def await_approved_plan(ctx: TaskContext) -> Plan | None:
     """Draft a plan, publish it and wait for the operator. None = task blocked."""
     task = ctx.task
     await store.set_task_columns(task.id, plan_approved_at=None, plan_rejected_at=None)
-    run_id = await store.start_run(task.id, attempt=0, branch=ctx.branch_name)
-    plan = await _draft_plan(ctx, run_id=run_id)
+    plan, run_id = await _draft_plan(ctx)
     if plan is None:
-        await store.finish_run(run_id, status="failed", error_log="no usable plan")
         await store.set_task_status(task.id, "blocked")
         return None
 
-    await store.finish_run(run_id, status="success", plan_json=plan.to_json())
+    await store.update_run(run_id, plan_json=plan.to_json())
     await store.emit_event(task.id, run_id, "plan_pending", {"plan": plan.to_json()})
     await notify.plan_approval(task_key=task.key, task_id=task.id, plan=plan.to_json())
     async with async_session() as db:
@@ -216,3 +225,10 @@ async def await_approved_plan(ctx: TaskContext) -> Plan | None:
     await store.set_task_status(task.id, "blocked")
     ctx.log.note("plan_gate", f"plan {decision} — task blocked")
     return None
+
+
+async def draft_plan_only(ctx: TaskContext) -> Plan | None:
+    """A plan for the main model in autonomous mode; nobody has to approve it."""
+    plan, _ = await _draft_plan(ctx)
+    ctx.log.note("plan", "drafted" if plan else "no usable plan; going on without one")
+    return plan

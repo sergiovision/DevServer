@@ -140,7 +140,7 @@ def build_prompt(ctx: TaskContext, *, notes_block: str = "") -> str:
     if ctx.session_id is not None:
         return _resume_prompt(ctx, notes_block=notes_block)
 
-    parts = _header(ctx) + _context_blocks(ctx) + _instructions(ctx)
+    parts = _header(ctx) + _context_blocks(ctx) + _instructions(ctx) + _phase_notes(ctx)
     if ctx.agent_lanes:  # opt-in: ``agent_lanes_prompt`` setting
         parts += ["", *AGENT_LANES_BLOCK]
     for block in (ctx.skill_prompt, notes_block):
@@ -151,6 +151,23 @@ def build_prompt(ctx: TaskContext, *, notes_block: str = "") -> str:
     if ctx.error_context:
         parts.extend(["", wrap_untrusted("untrusted_evidence", ctx.error_context)])
     return "\n".join(parts)
+
+
+def _phase_notes(ctx: TaskContext) -> list[str]:
+    """What the main model must leave to the worker's side passes."""
+    if not ctx.task.phase_models:
+        return []
+    parts = [
+        "",
+        "## Models per phase",
+        "The worker acts on the `model:` directives in the task text; ignore them.",
+    ]
+    if names := [f"- {subtask.name}" for subtask in ctx.pending_subtasks]:
+        parts += [
+            "A separate run does these subtasks after yours. Leave them out:",
+            wrap_untrusted("untrusted_task", "\n".join(names)),
+        ]
+    return parts
 
 
 def _resume_prompt(ctx: TaskContext, *, notes_block: str) -> str:

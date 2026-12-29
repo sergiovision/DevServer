@@ -45,13 +45,13 @@ class TestRepoLock:
     async def test_expired_lock_can_be_taken_over(self):
         await _insert_lock("DEAD-1", expires_in="-1 minute")
         async with async_session() as db:
-            assert await repo_lock.try_acquire(db, repo_name="demo", owner="DEMO-1")
+            assert await repo_lock.try_acquire(db, repo_lock.Claim("demo", "DEMO-1"))
         assert await lock_owner() == "DEMO-1"
 
     async def test_heartbeat_renews_the_lock_while_held(self, monkeypatch):
         monkeypatch.setattr(repo_lock, "HEARTBEAT_INTERVAL_SECONDS", 0.05)
         monkeypatch.setattr(repo_lock, "LOCK_TTL", timedelta(seconds=1))
-        async with repo_lock.hold("demo", owner="DEMO-1"):
+        async with repo_lock.hold(repo_lock.Claim("demo", "DEMO-1")):
             await asyncio.sleep(1.3)  # longer than the TTL
             async with async_session() as db:
                 live = (

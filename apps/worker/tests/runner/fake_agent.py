@@ -51,6 +51,7 @@ def main() -> int:
                 "session_id": step.get("session_id"),
                 "subtype": step.get("subtype", ""),
                 "errors": step.get("errors", []),
+                "usage": step.get("usage", {}),
             }
         )
     )

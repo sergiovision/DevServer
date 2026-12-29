@@ -27,6 +27,9 @@ class TaskRun(Base):
     turns: Mapped[int] = mapped_column(Integer, default=0)
     error_log: Mapped[str | None] = mapped_column(Text)
     claude_output: Mapped[str | None] = mapped_column(Text)
+    # Side pass this row records ("planning", "subtask: …", "verification");
+    # NULL for a regular attempt.
+    phase: Mapped[str | None] = mapped_column(String(160))
     # Interactive-mode plan JSON produced by the plan phase (plan_gate.py).
     plan_json: Mapped[dict | None] = mapped_column(JSONB, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)

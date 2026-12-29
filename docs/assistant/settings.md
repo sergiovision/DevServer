@@ -14,6 +14,11 @@
   way as for tasks: *Max* runs the vendor's CLI under your subscription login,
   *API Platform* uses the API key. GLM always uses its key.
 
+- **Keep worktrees (days)** — how long the worktrees of closed tasks stay on
+  disk. Default 14, 0 = forever.
+- **Repo map size** (under Memory & Reality Gate) — cap on the repo map in each
+  prompt. 0 = the built-in 4 000 characters.
+
 ## Update notice
 
 The footer says when a newer DevServer release is published on GitHub and

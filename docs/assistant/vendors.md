@@ -30,8 +30,8 @@ zero cost per call, so the dashboard's cost charts will read `$0` for those.
 
 ## Backup model and auto-failover
 
-Each task can carry a **backup vendor + model**. When the primary exhausts all
-its retries — including rate-limit backoff — DevServer switches to the backup
+Each task can carry a **backup vendor + model**. When the primary exhausts
+its retries, or hits a rate limit or outage, DevServer switches to the backup
 and runs a fresh retry loop: new session, committed work preserved, error
 history cleared. If Anthropic is rate-limited, the task can transparently
 continue on GLM or Google.
@@ -41,10 +41,21 @@ Sonnet); set a *different* vendor for true cross-vendor failover.
 
 ## Rate limits
 
-A 429 is retried inside the same call with backoff (30s, 60s, 120s plus jitter)
+With a backup set, a 429 switches to it at once. Without one, it is retried inside the same call with backoff (30s, 60s, 120s plus jitter)
 rather than burning a task-level attempt. You will see `rate_limit_backoff`
 events on the task timeline while that happens. Running many tasks
 concurrently against one vendor is the usual cause.
+
+## A model per phase
+
+A line in a coding task's text can move part of the work to another model:
+
+- `for planning model:claude-haiku-latest`
+- `for verification model:gpt-luna-latest`
+- `for subtask "Update the changelog" model:claude-haiku-latest`
+
+If the named model cannot run, the task's own model does that part. Lines inside
+code blocks are ignored.
 
 ## The System LLM is separate
 

@@ -52,6 +52,7 @@ import {
   availableTaskActions,
   type TaskActionId,
 } from '@/lib/task-actions';
+import { formatTokenCount, type TaskTokens } from '@/lib/task-tokens';
 import { taskPosture, type PostureTone } from '@/lib/task-posture';
 
 // What the Fill Task call (`POST /api/tasks/generate`) may suggest.
@@ -78,10 +79,11 @@ interface TaskDetailProps {
   task: Task;
   runs: TaskRun[];
   events: TaskEvent[];
+  tokens: TaskTokens;
   ghost?: GhostJobInfo | null;
 }
 
-export function TaskDetail({ task, runs, events, ghost }: TaskDetailProps) {
+export function TaskDetail({ task, runs, events, tokens, ghost }: TaskDetailProps) {
   const router = useRouter();
   const agentRegistry = useAgentRegistry();
   // A floating alias ("claude-opus-latest") is shown with the model it runs as today.
@@ -754,7 +756,14 @@ export function TaskDetail({ task, runs, events, ghost }: TaskDetailProps) {
 
           {/* Run History */}
           <CCard className="mb-4">
-            <CCardHeader><strong>Run History ({runs.length})</strong></CCardHeader>
+            <CCardHeader className="d-flex justify-content-between">
+              <strong>Run History ({runs.length})</strong>
+              {tokens.total > 0 && (
+                <small className="text-body-secondary" title={`${tokens.total.toLocaleString('en-US')} tokens, cache included`}>
+                  {formatTokenCount(tokens.total)} tokens
+                </small>
+              )}
+            </CCardHeader>
             <CCardBody className="p-0">
               {runs.length === 0 ? (
                 <p className="p-3 mb-0 text-body-secondary">No runs yet.</p>
@@ -766,6 +775,7 @@ export function TaskDetail({ task, runs, events, ghost }: TaskDetailProps) {
                       <CTableHeaderCell>Status</CTableHeaderCell>
                       <CTableHeaderCell>Duration</CTableHeaderCell>
                       <CTableHeaderCell>Cost</CTableHeaderCell>
+                      <CTableHeaderCell>Tokens</CTableHeaderCell>
                     </CTableRow>
                   </CTableHead>
                   <CTableBody>
@@ -785,6 +795,9 @@ export function TaskDetail({ task, runs, events, ghost }: TaskDetailProps) {
                           }>
                             {run.status}
                           </CBadge>
+                          {run.phase && (
+                            <small className="d-block text-body-secondary">{run.phase}</small>
+                          )}
                         </CTableDataCell>
                         <CTableDataCell>
                           {run.duration_ms ? `${(run.duration_ms / 1000).toFixed(1)}s` : '-'}
@@ -792,6 +805,7 @@ export function TaskDetail({ task, runs, events, ghost }: TaskDetailProps) {
                         <CTableDataCell>
                           {run.cost_usd ? `$${Number(run.cost_usd).toFixed(2)}` : '-'}
                         </CTableDataCell>
+                        <CTableDataCell>{formatTokenCount(tokens.byRun[run.id])}</CTableDataCell>
                       </CTableRow>
                     ))}
                   </CTableBody>

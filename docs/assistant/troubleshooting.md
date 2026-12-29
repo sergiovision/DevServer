@@ -21,7 +21,10 @@ connect.
 ## A task is stuck in `queued`
 
 - Is the queue paused? Check Settings, or `/status` in Telegram.
-- Is another task holding that repo's lock? One task per repo runs at a time.
+- Is another task holding that repo's lock? Direct-commit tasks
+  and tasks in a local folder wait for each other; other tasks run in parallel.
+- Is it waiting for a quota? With no backup model, a rate-limited task goes back
+  to the queue until the provider's stated reset time (6 hours at most).
 - Is the **web** process running? It is the only thing that writes to the queue,
   so a task created while it is down never gets dispatched.
 - Is the **worker** running? It is the only thing that consumes the queue.
@@ -43,10 +46,18 @@ Fix the underlying cause, then **Continue** (keeps the session) or **Re-run**.
 
 ## Rate limits (429)
 
-DevServer retries inside the same call with backoff and emits
-`rate_limit_backoff` events. If it happens constantly: run fewer tasks
+With a **backup vendor** set, the task switches to it at once. Without one,
+DevServer retries inside the same call with backoff (`rate_limit_backoff`
+events), then waits in the queue until the stated reset. None of this uses up a
+retry; a task fails with `rotation_exhausted` when no model is left. If it happens constantly: run fewer tasks
 concurrently against one vendor, or set a **backup vendor** so tasks fail over
 to a different provider automatically.
+
+## The API key was rejected
+
+A wrong, revoked or unfunded key stops the task at once: no retry, no backup and
+no switch to a subscription login. Fix the key named in the message, restart the
+worker and run the task again.
 
 ## An agent CLI is "not found"
 

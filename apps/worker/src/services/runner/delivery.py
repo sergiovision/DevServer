@@ -22,8 +22,6 @@ logger = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class Handover:
     pr_url: str | None
-    #: False only when a direct commit to the default branch failed.
-    commit_ok: bool
 
 
 @dataclass(frozen=True)
@@ -56,6 +54,11 @@ def pr_body(ctx: TaskContext, *, summary: str, metrics: AttemptMetrics) -> str:
 
 
 async def hand_over(ctx: TaskContext, *, summary: str, metrics: AttemptMetrics) -> Handover:
+    """Deliver the work. Raises ``git_ops.DeliveryError`` when the remote refuses it.
+
+    Local repositories never reach a remote: the local branch, the patches or
+    the edited files are the deliverable.
+    """
     repo, task = ctx.repo, ctx.task
     if ctx.git_flow == "branch":
         pr_url = await git_ops.create_gitea_pr(
@@ -71,21 +74,17 @@ async def hand_over(ctx: TaskContext, *, summary: str, metrics: AttemptMetrics) 
             provider=repo.provider,
             clone_url=repo.clone_url,
         )
-        if not pr_url:
-            logger.warning("PR creation failed for %s, branch was pushed", task.key)
-        return Handover(pr_url=pr_url, commit_ok=True)
+        return Handover(pr_url=pr_url)
 
     if ctx.git_flow == "commit":
-        commit_ok = await git_ops.commit_to_default_branch(
+        await git_ops.commit_to_default_branch(
             worktree_path=ctx.worktree_path,
             branch_name=ctx.branch_name,
             default_branch=repo.default_branch,
             task_key=task.key,
             title=task.title,
         )
-        if not commit_ok:
-            logger.warning("Direct commit failed for %s", task.key)
-        return Handover(pr_url=None, commit_ok=commit_ok)
+        return Handover(pr_url=None)
 
     logger.info("git_flow=%s: nothing to push for %s", ctx.git_flow, task.key)
-    return Handover(pr_url=None, commit_ok=True)
+    return Handover(pr_url=None)

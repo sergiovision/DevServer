@@ -1,6 +1,6 @@
 """Agent runner: the lifecycle of one coding task, start to finish.
 
-lock → workspace → evidence (→ plan gate) → attempts (→ backup model)
+admission → workspace → evidence (→ plan gate) → attempts (→ backup model)
      → outcome → tidy-up
 
 This module only orchestrates. The phases live in :mod:`services.runner`;
@@ -14,8 +14,9 @@ import asyncio
 import logging
 
 from config import settings
-from services import repo_lock, skill_runner
-from services.runner import outcome, phases
+from services import agent_backends, repo_lock, skill_runner
+from services.repo_lock import LeaseMode
+from services.runner import outcome, phases, side_passes
 from services.runner.context import (
     RepoSpec,
     TaskContext,
@@ -24,7 +25,8 @@ from services.runner.context import (
     resolve_git_flow,
     resolve_max_turns,
 )
-from services.runner.store import consume_continuation
+from services.runner.parking import ResumeState, TaskParked
+from services.runner.store import consume_continuation, finished_phases
 from services.runner.task_log import TaskLog
 
 logger = logging.getLogger(__name__)
@@ -32,11 +34,19 @@ logger = logging.getLogger(__name__)
 _LIGHTWEIGHT_TYPES = ("skill", "research")
 
 
-async def run_task(task_id: int, claude_mode: str = "max", max_turns: int | None = None) -> bool:
+async def run_task(
+    task_id: int,
+    claude_mode: str = "max",
+    max_turns: int | None = None,
+    resume: ResumeState | None = None,
+) -> bool:
     """Run task ``task_id`` to a terminal state. Returns True on success.
 
     Raises :class:`services.repo_lock.RepoLockBusy` without touching the
-    task when another task holds the repository; the caller re-queues it.
+    task when another task is in the way, and
+    :class:`services.runner.parking.TaskParked` when every model is out of
+    quota. In both cases the caller re-queues the job; ``resume`` hands a
+    parked run its state back.
     """
     specs = await load_specs(task_id)
     if specs is None:
@@ -47,7 +57,8 @@ async def run_task(task_id: int, claude_mode: str = "max", max_turns: int | None
             task_id=task_id, task_type=task.task_type, claude_mode=claude_mode, max_turns=max_turns
         )
 
-    async with repo_lock.hold(repo.name, owner=task.key):
+    git_flow = resolve_git_flow(task, repo)
+    async with repo_lock.hold(repo_claim(task, repo, git_flow)):
         with TaskLog(settings.log_dir, task.key) as log:
             ctx = TaskContext(
                 task=task,
@@ -57,11 +68,33 @@ async def run_task(task_id: int, claude_mode: str = "max", max_turns: int | None
                 log=log,
                 model=task.model or repo_model,
                 branch_name=f"agent/{task.key}".lower(),
-                git_flow=resolve_git_flow(task, repo),
+                git_flow=git_flow,
                 compacted_context=task.compacted_context,
                 auto_compacted=bool(task.compacted_context),
+                resume=resume,
             )
-            return await _run_locked(ctx)
+            success = await _run_locked(ctx)
+    if ctx.park_request is not None:
+        raise TaskParked(ctx.park_request)
+    return success
+
+
+def repo_claim(task: TaskSpec, repo: RepoSpec, git_flow: str) -> repo_lock.Claim:
+    """How much of the repository this task needs to itself."""
+    if repo.is_local:
+        # The operator's own folder: only work that never switches its branch
+        # can share it.
+        untracked = git_flow == "untracked"
+        mode = LeaseMode.SHARED_FOLDER if untracked else LeaseMode.EXCLUSIVE
+    else:
+        mode = LeaseMode.COMMIT if git_flow == "commit" else LeaseMode.PARALLEL
+    side_models = (
+        agent_backends.find_model(alias, preferred_vendor=task.vendor)
+        for alias in task.phase_models.aliases
+    )
+    vendors = {task.vendor, task.backup_vendor or task.vendor}
+    vendors |= {found[0] for found in side_models if found}
+    return repo_lock.Claim(repo.name, task.key, mode, frozenset(vendors))
 
 
 async def _run_locked(ctx: TaskContext) -> bool:
@@ -70,6 +103,7 @@ async def _run_locked(ctx: TaskContext) -> bool:
     ctx.log.started(task.key)
     if task.is_continuation:
         ctx.session_id = await consume_continuation(task.id)
+        ctx.finished_subtasks = side_passes.finished_subtask_names(await finished_phases(task.id))
         if ctx.session_id:
             ctx.log.note("continuation", f"resuming session {ctx.session_id}")
 

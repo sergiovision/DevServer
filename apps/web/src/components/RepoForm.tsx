@@ -51,6 +51,7 @@ export function RepoForm({ repo }: RepoFormProps) {
     max_retries: repo?.max_retries?.toString() || '3',
     timeout_minutes: repo?.timeout_minutes?.toString() || '30',
     active: repo?.active ?? true,
+    inherit_mcp: repo?.inherit_mcp ?? false,
   });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -290,6 +291,18 @@ export function RepoForm({ repo }: RepoFormProps) {
               onChange={handleChange}
               placeholder="Comma separated tool names"
             />
+          </div>
+
+          <div className="mb-3">
+            <CFormSwitch
+              name="inherit_mcp"
+              label="Load the host's MCP servers"
+              checked={formData.inherit_mcp}
+              onChange={handleChange}
+            />
+            <small className="text-body-secondary">
+              Off by default: every server&apos;s tool list is sent with each request and costs tokens.
+            </small>
           </div>
 
           <div className="mb-3">

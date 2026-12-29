@@ -1,0 +1,26 @@
+{
+  "description": "CLI error text -> provider failure class. null = failed work, retried as usual.",
+  "cases": [
+    {"id": "claude-overflow", "input": "Prompt is too long", "expect": "api.context_overflow"},
+    {"id": "openai-overflow", "input": "context_length_exceeded: This model's maximum context length is 400000 tokens", "expect": "api.context_overflow"},
+    {"id": "codex-overflow", "input": "Codex ran out of room in the model's context window. Start a new thread.", "expect": "api.context_overflow"},
+    {"id": "gemini-overflow", "input": "The input token count (1200000) exceeds the maximum number of tokens allowed", "expect": "api.context_overflow"},
+    {"id": "claude-key", "input": "Invalid API key · Fix external API key", "expect": "api.key_rejected"},
+    {"id": "claude-401", "input": "API Error: 401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}", "expect": "api.key_rejected"},
+    {"id": "claude-credit", "input": "Credit balance is too low", "expect": "api.key_rejected"},
+    {"id": "openai-key", "input": "Incorrect API key provided: sk-xxxx", "expect": "api.key_rejected"},
+    {"id": "openai-credit-is-not-a-quota-wait", "input": "429 insufficient_quota: You exceeded your current quota, please check your plan", "expect": "api.key_rejected"},
+    {"id": "google-key", "input": "API key not valid. Please pass a valid API key.", "expect": "api.key_rejected"},
+    {"id": "claude-rate", "input": "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}", "expect": "api.rate_limit"},
+    {"id": "claude-usage", "input": "Claude AI usage limit reached|1767000000", "expect": "api.rate_limit"},
+    {"id": "claude-session", "input": "You've hit your session limit · resets 3pm (Europe/Berlin)", "expect": "api.rate_limit"},
+    {"id": "codex-usage", "input": "You've hit your usage limit. Try again in 2 hours 5 minutes.", "expect": "api.rate_limit"},
+    {"id": "google-rate", "input": "RESOURCE_EXHAUSTED: Quota exceeded for metric", "expect": "api.rate_limit"},
+    {"id": "claude-overloaded", "input": "API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}", "expect": "api.outage"},
+    {"id": "claude-connection", "input": "API Error: Connection error.", "expect": "api.outage"},
+    {"id": "codex-stream", "input": "stream disconnected before completion", "expect": "api.outage"},
+    {"id": "work-failure", "input": "error_during_execution: tool crashed", "expect": null},
+    {"id": "timeout", "input": "Anthropic CLI timed out after 60m", "expect": null},
+    {"id": "lost-session", "input": "No conversation found with session ID: abc", "expect": null}
+  ]
+}

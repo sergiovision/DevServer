@@ -8,7 +8,8 @@ in an isolated git worktree, verifies the result, and opens a pull request.
 
 1. **You create a task** — a title, a description, and which repo it applies to.
 2. **It is queued.** DevServer uses a PostgreSQL-backed job queue, so nothing is
-   lost across restarts. One task per repo runs at a time (a per-repo lock).
+   lost across restarts. Tasks on one repo run in parallel, each in its own
+   worktree; only direct commits and local folders make tasks wait.
 3. **The agent runs** in a private git worktree, so it can never disturb your
    working copy. It gets a repo map, prior context, and your acceptance criteria.
 4. **The verifier runs** the repo's build / test / lint commands. If they fail,

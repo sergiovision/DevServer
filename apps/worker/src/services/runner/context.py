@@ -16,9 +16,11 @@ from decimal import Decimal
 from models.base import async_session
 from models.repo import Repo
 from models.task import Task
-from services import agent_backends, git_ops
+from services import agent_backends, git_ops, model_directives
 from services.budget import BudgetLimits
+from services.model_directives import PhaseModels
 
+from .parking import ParkRequest, ResumeState
 from .task_log import TaskLog
 
 logger = logging.getLogger(__name__)
@@ -49,6 +51,8 @@ class TaskSpec:
     max_cost_usd: Decimal | None
     max_wall_seconds: int | None
     compacted_context: str
+    #: ``model:`` directives in the task text.
+    phase_models: PhaseModels = field(default_factory=PhaseModels)
 
     @property
     def runs_own_checks(self) -> bool:
@@ -78,6 +82,7 @@ class RepoSpec:
     allowed_tools: str
     max_retries: int
     timeout_minutes: int
+    inherit_mcp: bool
 
     @property
     def is_local(self) -> bool:
@@ -87,10 +92,11 @@ class RepoSpec:
 
 @dataclass
 class Spend:
-    """Agent-active cost and wall time, the inputs of the budget check."""
+    """Agent-active cost and wall time (the budget check's inputs), and tokens."""
 
     cost_usd: Decimal = Decimal("0")
     wall_ms: int = 0
+    tokens: int = 0
 
 
 @dataclass
@@ -113,6 +119,8 @@ class TaskContext:
     model: str
     branch_name: str
     git_flow: str
+    #: The vendor in charge; changes with ``model`` on a failover.
+    vendor: str = ""
     worktree_path: str = ""
     #: The branch a local repo had checked out before the run (restored after).
     local_original_branch: str | None = None
@@ -132,6 +140,59 @@ class TaskContext:
     budget_warned: bool = False
     #: "vendor/model" once the run has failed over to the backup model.
     failover_label: str | None = None
+    #: Attempts spent on failed work, per model; provider failures are free.
+    primary_attempts: int = 0
+    backup_attempts: int = 0
+    #: Pauses already taken for a provider limit that named no reset time.
+    provider_waits: int = 0
+    #: The one free re-run after a context overflow has been used.
+    overflow_recovered: bool = False
+    #: Set when this run continues one that was parked for quota.
+    resume: ResumeState | None = None
+    #: Set when this run must be parked; the runner raises ``TaskParked``.
+    park_request: ParkRequest | None = None
+    finished_subtasks: list[str] = field(default_factory=list)
+    #: Side-pass fallbacks already reported in the task log.
+    reported_fallbacks: set[str] = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        self.vendor = self.vendor or self.task.vendor
+        if self.resume is None:
+            return
+        self.primary_attempts = self.resume.primary_attempts
+        self.backup_attempts = self.resume.backup_attempts
+        self.spend = Spend(self.resume.cost, self.resume.wall_ms, self.resume.tokens)
+        self.session_id = self.resume.session_id
+        self.error_context = self.resume.error_context
+        self.approved_plan_text = self.resume.plan_text
+        self.preflight_allowlist = self.resume.allowlist
+        self.finished_subtasks = list(self.resume.finished_subtasks)
+
+    @property
+    def keeps_checkout(self) -> bool:
+        """Pick up an existing worktree as it is instead of starting clean."""
+        return self.task.is_continuation or self.resume is not None
+
+    @property
+    def pending_subtasks(self) -> list[model_directives.Subtask]:
+        return [s for s in self.task.phase_models.subtasks if s.name not in self.finished_subtasks]
+
+    def resume_state(self, *, waited_seconds: int) -> ResumeState:
+        return ResumeState(
+            waited_seconds=waited_seconds,
+            primary_attempts=self.primary_attempts,
+            backup_attempts=self.backup_attempts,
+            cost_usd=str(self.spend.cost_usd),
+            wall_ms=self.spend.wall_ms,
+            tokens=self.spend.tokens,
+            # The next job starts on the primary again; a session of the
+            # backup's vendor would mean nothing to it.
+            session_id=self.session_id if self.vendor == self.task.vendor else None,
+            error_context=self.error_context,
+            plan_text=self.approved_plan_text,
+            allowlist=self.preflight_allowlist,
+            finished_subtasks=self.finished_subtasks,
+        )
 
     @property
     def budget_limits(self) -> BudgetLimits:
@@ -162,6 +223,7 @@ def _task_spec(task: Task) -> TaskSpec:
         max_cost_usd=task.max_cost_usd,
         max_wall_seconds=task.max_wall_seconds,
         compacted_context=task.compacted_context or "",
+        phase_models=model_directives.parse(f"{task.description or ''}\n{task.acceptance or ''}"),
     )
 
 
@@ -183,6 +245,7 @@ def _repo_spec(repo: Repo) -> RepoSpec:
         allowed_tools=repo.claude_allowed_tools,
         max_retries=repo.max_retries,
         timeout_minutes=repo.timeout_minutes,
+        inherit_mcp=bool(repo.inherit_mcp),
     )
 
 

@@ -174,7 +174,47 @@ flowchart LR
   B -->|exceeded| X
 ```
 
-Every exit of an attempt is a `Verdict` (`SUCCEEDED`, `RETRY`, `ESCALATE`, `BLOCKED`, `BUDGET_EXCEEDED`, `SUSPENDED`); the attempt loop and [`outcome.record`](apps/worker/src/services/runner/outcome.py) are a `match` over that enum. Every module is walked through in [`docs/architecture.md`](docs/architecture.md).
+Every exit of an attempt is a `Verdict` (`SUCCEEDED`, `RETRY`, `ESCALATE`, `BLOCKED`, `BUDGET_EXCEEDED`, `SUSPENDED`, `PROVIDER_FAILED`, `CONTEXT_OVERFLOW`, `KEY_REJECTED`, `DELIVERY_FAILED`, `PARKED`); the attempt loop and [`outcome.record`](apps/worker/src/services/runner/outcome.py) are a `match` over that enum. Every module is walked through in [`docs/architecture.md`](docs/architecture.md).
+
+### The full task loop
+
+What happens between "task queued" and "pull request opened", in order. Any step can stop the task. When one does, the task ends with a clear status and you get told why.
+
+| # | Step | What it does | Guardrail |
+|---|---|---|---|
+| 1 | **Queue** | PgQueuer hands the job to the consumer. Light types (`skill`, `research`, no repo) take the lightweight runner. | The task is tracked in `RunningTasks`, so Cancel kills the agent's whole process group. |
+| 2 | **Repo lease** | `repo_lock.hold` takes a lease with an owner, a TTL and a heartbeat. Tasks on one repo run in parallel; only direct-commit tasks and tasks in a local folder wait for each other. | If a task has to wait, its job is re-queued, not failed. A crashed worker's lease simply expires. |
+| 3 | **Workspace** | Gives the task its own worktree on `agent/<task-key>`. For a local repo, it uses your own folder. | A local repo is never pushed, reset or cleaned. |
+| 4 | **Evidence** | Builds a repo map (≤ 4 KB), a 0–100 reality score and a short memory recall (2 entries). | The abstain gate fails a doomed task before any token is spent. |
+| 5 | **Plan gate** | In `interactive` mode, a plan is approved from the dashboard or Telegram first. `for planning model:…` in the task text drafts it on another model. | The approved file list becomes the preflight allow-list. |
+| 6 | **Budget** | Checked before every attempt. | 80 % warning, hard stop at 100 % (cost on an API key, wall time always). |
+| 7 | **Prompt** | Full prompt on the first attempt; on a resumed session, only the delta (error and operator notes). | The task text and evidence are fenced in `<untrusted_*>` tags after an injection scan. |
+| 8 | **Agent** | The vendor CLI runs in the worktree with a turn limit (default 50). A `for subtask "…" model:…` line gives that part to another model afterwards. | A side-effect gate can suspend the task until you decide. |
+| 9 | **Verify** | Your `pre`, `build`, `test` and `lint` commands. `for verification model:…` adds a read-only review by another model. | The commands are deterministic, with no LLM involved. A failure is classified against 20+ rules, and the next attempt gets a precise hint. |
+| 10 | **Preflight** | Diff scan: commit author, secrets, oversize files, scope. | A hard hit blocks the PR. Scope creep retries with a hint. |
+| 11 | **Hand over** | PR on GitHub/Gitea, direct commit, `.patch` files, or uncommitted edits. | A failed commit is retried with a hint. A failed push, or a pushed branch with no PR, fails the task. |
+| 12 | **Retry / escalate / fail over** | The same error class twice escalates. Max-turns resumes the same session. When retries run out, the backup vendor or model takes over after a WIP commit. | Retries are capped per repo (`max_retries`). A rate limit, used-up quota or outage never spends one: the backup takes over at once, or the task waits in the queue until the quota resets (6 hours at most). A rejected API key stops the run. |
+| 13 | **Finalise** | Writes the terminal status, a WIP commit on failure (Continue resumes from it), a notification, the post-completion action and a corpus re-index on success. | A delivered task's worktree is removed. A failed or untracked one is kept, then cleaned up 14 days after the task is closed (`worktree_retention_days`). |
+
+### Spending fewer tokens on an API key
+
+On a long task, almost all of the bill is **context the agent keeps carrying, re-billed on every turn**: spend ≈ that resident context × turns. So DevServer keeps the resident context small and avoids paying for turns that cannot succeed.
+
+| Lever | How |
+|---|---|
+| **Push little, let the agent pull** | Only a 4 KB repo map and 2 short memories go into the prompt. The rest is fetched on demand. |
+| **Never re-send what the session already has** | Retries resume the same CLI session and send only the error and your notes. |
+| **No tool schemas you didn't ask for** | Task runs start with no MCP servers, so the host's tool lists aren't re-billed on every turn. Turn them back on per repo (`inherit_mcp`). Antigravity has no such switch. |
+| **Cap the repo map** | `repo_map_max_chars` sets its size in the prompt. |
+| **Compact long histories** | After the 3rd failed attempt, the transcript is summarised once and the task restarts in a fresh, short session. The summary reads the last 8 KB of the 3 most recent runs. A session that outgrows the model's context is compacted once too, then fails over. |
+| **Lean system-LLM calls** | One-shot calls through the Claude CLI load no MCP servers and no tools. |
+| **Don't pay for doomed work** | The reality score and abstain gate stop a task before the first agent run. The plan gate catches a wrong direction before implementation. |
+| **Free verification** | Build, test, lint and preflight are shell commands and regex, not LLM calls. |
+| **Stop burning retries** | Provider limits and outages never use one up. A repeated error class escalates instead of retrying. Max-turns resumes the same session instead of starting over. |
+| **Hard money ceiling** | `max_cost_usd` per task stops the loop at 100 % (API-key billing). |
+| **Local embeddings** | Memory search uses no cloud embedding calls. |
+| **See where tokens go** | Each Claude or GLM run records input, output, cache and resident-context tokens. The task page shows them next to cost, with a total. |
+| **Choose the rate** | Pick a cheaper model per task, per phase, or as the backup. Run on a flat-fee subscription (`max`) when you have one. |
 
 ## Tech Stack
 

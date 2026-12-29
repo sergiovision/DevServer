@@ -589,7 +589,7 @@ def repo_root(provider: str | None, local_root: str | None, name: str) -> str | 
             return git_ops.resolve_local_root(local_root)
         except RuntimeError:
             return None
-    return git_ops.get_worktree_path(name)
+    return git_ops.base_checkout_path(name)
 
 
 def start_ingest(

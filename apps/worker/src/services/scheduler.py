@@ -22,7 +22,7 @@ from sqlalchemy import text
 
 from config import settings
 from models.base import async_session
-from services import memory, repo_lock
+from services import memory, repo_lock, worktree_sweep
 from services.queue_bridge import enqueue_via_web
 from services.telegram import tg_send
 
@@ -52,6 +52,7 @@ _JOBS: dict[str, Job] = {}
 
 #: Hour (UTC) of the daily memory archive sweep — a quiet hour for most teams.
 _MEMORY_ARCHIVE_HOUR_UTC = 3
+_WORKTREE_SWEEP_HOUR_UTC = 4
 
 
 def _compute_next_daily(hour: int) -> float:
@@ -202,6 +203,11 @@ async def _run_memory_archive() -> str:
     async with async_session() as session:
         archived = await memory.archive_stale_memories(session)
     return f"Archived {archived} stale memories" if archived else "No stale memories"
+
+
+async def _run_worktree_sweep() -> str:
+    removed = await worktree_sweep.sweep()
+    return f"Removed {removed} old worktrees" if removed else "No old worktrees"
 
 
 def _parse_cron(expr: str) -> tuple[int | None, int | None, str]:
@@ -403,6 +409,16 @@ async def start_scheduler() -> list[asyncio.Task]:
             next_time=_compute_next_daily(_MEMORY_ARCHIVE_HOUR_UTC),
         ),
         _run_memory_archive,
+    )
+    _register(
+        Job(
+            name="worktree_sweep",
+            group="devserver",
+            schedule=f"daily at {_WORKTREE_SWEEP_HOUR_UTC:02d}:00 UTC",
+            daily_hour_utc=_WORKTREE_SWEEP_HOUR_UTC,
+            next_time=_compute_next_daily(_WORKTREE_SWEEP_HOUR_UTC),
+        ),
+        _run_worktree_sweep,
     )
     # DB-backed schedules (Phase 1). Registered here so the loop-creation
     # below starts their outer loops alongside the built-in jobs.

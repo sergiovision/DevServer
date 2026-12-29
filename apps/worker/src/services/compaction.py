@@ -39,11 +39,10 @@ from services.repo_kb import RepoMemory
 logger = logging.getLogger(__name__)
 
 
-# Hard cap per-run output we send into the summariser. The LLM context
-# is enough to chew through several retries; 20 KB per run keeps the total
-# request bounded even when the task has already spent 5+ attempts.
-_PER_RUN_OUTPUT_CAP = 20_000
-_MAX_RUNS_INCLUDED = 6
+# Input caps for the summariser: the tail of each quoted run (where the
+# failure is) and only the latest runs, so a long history stays cheap.
+_PER_RUN_OUTPUT_CAP = 8_000
+_MAX_RUNS_INCLUDED = 3
 
 _COMPACT_PROMPT_TEMPLATE = """You are summarising an autonomous coding agent's work so \
 far on a single task. The agent will pick up work from your summary alone — \
@@ -60,7 +59,7 @@ Repo:      {repo_name}
 ## Acceptance criteria
 {acceptance}
 
-## Prior attempts ({n_runs} runs, newest first)
+## Prior attempts (the {n_quoted} most recent of {n_runs} runs, newest first)
 {runs_block}
 
 ## Recurring error classes
@@ -191,16 +190,21 @@ async def compact_task(
     ).fetchall()
     error_class_block = "\n".join(f"- {c}: {n} hits" for c, n in ec_rows if c) or "(none observed)"
 
-    next_attempt = len(run_rows) + 1
+    total_runs = (
+        await session.execute(
+            text("SELECT COUNT(*) FROM task_runs WHERE task_id = :tid"), {"tid": task_id}
+        )
+    ).scalar_one()
     prompt = _COMPACT_PROMPT_TEMPLATE.format(
         task_key=task_key,
         title=title,
         status=status,
-        next_attempt=next_attempt,
+        next_attempt=total_runs + 1,
         repo_name=repo_name or "(unknown)",
         description=(description or "(none)")[:2000],
         acceptance=(acceptance or "(none)")[:2000],
-        n_runs=len(run_rows),
+        n_quoted=len(run_rows),
+        n_runs=total_runs,
         runs_block=runs_block,
         error_class_block=error_class_block,
     )

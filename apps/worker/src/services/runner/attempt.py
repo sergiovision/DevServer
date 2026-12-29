@@ -1,4 +1,4 @@
-"""One attempt: budget check → agent → verify → PR preflight → git handover.
+"""One attempt: budget → agent → commit → subtasks → verify → preflight → handover.
 
 Every exit from an attempt is an :class:`AttemptResult` whose verdict tells
 the attempt loop what to do next. The attempt records its own ``task_runs``
@@ -9,18 +9,21 @@ from __future__ import annotations
 
 import logging
 import time
-from decimal import Decimal
 
 from models.base import async_session
-from services import git_ops, side_effect_gate, task_notes, verifier
+from services import git_ops, task_notes, verifier
 from services.agent_backends import AgentBackend, AgentResult
-from services.budget import BudgetState, check_budget
-from services.notify import notify
 
-from . import agent_call, store
+from . import agent_call, failover, side_passes, spend, store
 from .context import TaskContext
 from .delivery import AttemptMetrics, hand_over
-from .failures import agent_failed, preflight_failed, verify_failed
+from .failures import (
+    agent_failed,
+    commit_failed,
+    delivery_failed,
+    preflight_failed,
+    verify_failed,
+)
 from .preflight import PreflightVerdict, run_preflight
 from .prompt import build_prompt
 from .results import AttemptResult, Success, Verdict
@@ -35,7 +38,7 @@ def _now_ms() -> int:
 async def run_attempt(
     ctx: TaskContext, backend: AgentBackend, *, attempt: int, is_backup: bool
 ) -> AttemptResult:
-    budget_stop = await _check_budget(ctx, attempt=attempt)
+    budget_stop = await spend.budget_stop(ctx, attempt=attempt)
     if budget_stop is not None:
         return budget_stop
 
@@ -48,10 +51,12 @@ async def run_attempt(
     await store.emit_event(ctx.task.id, run_id, "progress", progress)
 
     result, duration_ms = await _call_agent(ctx, backend, run_id=run_id)
-    _record_spend(ctx, result, duration_ms)
+    await spend.record(
+        ctx, result, duration_ms, run_id=run_id, attempt=attempt, what=f"{label.lower()} {attempt}"
+    )
     _log_agent_result(ctx, result, label=f"{label} {attempt}", duration_ms=duration_ms)
 
-    if await _suspended_for_gate(ctx, run_id=run_id):
+    if await side_passes.suspended_for_gate(ctx, run_id=run_id):
         return AttemptResult(Verdict.SUSPENDED)
     if result.exit_code != 0:
         return await agent_failed(
@@ -65,49 +70,6 @@ async def run_attempt(
         duration_ms=duration_ms,
         vendor=backend.vendor,
     )
-
-
-async def _check_budget(ctx: TaskContext, *, attempt: int) -> AttemptResult | None:
-    verdict = check_budget(
-        cost_usd=ctx.spend.cost_usd, wall_ms=ctx.spend.wall_ms, limits=ctx.budget_limits
-    )
-    spent = {
-        "cum_cost_usd": float(ctx.spend.cost_usd),
-        "cum_wall_seconds": ctx.spend.wall_ms / 1000,
-    }
-    if verdict.state is BudgetState.EXCEEDED:
-        logger.warning("Budget exceeded before attempt %d: %s", attempt, verdict.reason)
-        limits = ctx.budget_limits
-        await store.emit_event(
-            ctx.task.id,
-            None,
-            "budget_exceeded",
-            {
-                "reason": verdict.reason,
-                **spent,
-                "max_cost_usd": float(limits.max_cost_usd) if limits.max_cost_usd else None,
-                "max_wall_seconds": limits.max_wall_seconds,
-            },
-        )
-        ctx.log.note("budget_exceeded", verdict.reason)
-        return AttemptResult(Verdict.BUDGET_EXCEEDED, reason=verdict.reason)
-
-    if verdict.state is BudgetState.WARN and not ctx.budget_warned:
-        ctx.budget_warned = True
-        await store.emit_event(
-            ctx.task.id, None, "budget_warning", {"reason": verdict.reason, **spent}
-        )
-        ctx.log.note("budget_warning", verdict.reason)
-        await notify.budget_warning(
-            task_key=ctx.task.key,
-            repo_name=ctx.repo.name,
-            reason=verdict.reason,
-            cum_cost=ctx.spend.cost_usd,
-            cum_wall_ms=ctx.spend.wall_ms,
-            max_cost=ctx.task.max_cost_usd,
-            max_wall=ctx.task.max_wall_seconds,
-        )
-    return None
 
 
 async def _call_agent(
@@ -134,26 +96,17 @@ async def _call_agent(
             billing_mode=ctx.billing_mode,
             max_turns=ctx.max_turns,
             task_key=ctx.task.key,
+            inherit_mcp=ctx.repo.inherit_mcp,
+            wait_out_rate_limits=ctx.failover_label is not None or not failover.has_backup(ctx),
         )
     )
     return result, _now_ms() - started_ms
 
 
-def _reported_cost(result: AgentResult) -> Decimal:
-    return Decimal(str(result.cost_usd or 0))
-
-
-def _record_spend(ctx: TaskContext, result: AgentResult, duration_ms: int) -> None:
-    """Every attempt, failed or not, consumes real wall time and real cost."""
-    if ctx.billing_mode != "max":
-        ctx.spend.cost_usd += _reported_cost(result)
-    ctx.spend.wall_ms += duration_ms
-
-
 def _log_agent_result(
     ctx: TaskContext, result: AgentResult, *, label: str, duration_ms: int
 ) -> None:
-    raw_cost = float(_reported_cost(result))
+    raw_cost = float(spend.reported_cost(result))
     cost_label = (
         f"~${raw_cost:.4f} (Max, not charged)" if ctx.billing_mode == "max" else f"${raw_cost:.4f}"
     )
@@ -168,18 +121,6 @@ def _log_agent_result(
         ctx.log.write(f"RAW OUTPUT:\n{result.raw_output[:20_000]}\n")
 
 
-async def _suspended_for_gate(ctx: TaskContext, *, run_id: int) -> bool:
-    """True when the agent stopped to ask for a side-effect approval."""
-    async with async_session() as db:
-        gate = await side_effect_gate.check_open_gate(db, ctx.task.id)
-        if gate is None:
-            return False
-        await side_effect_gate.suspend_for_gate(
-            db, task_id=ctx.task.id, run_id=run_id, gate=gate, task_log=ctx.log
-        )
-    return True
-
-
 async def _verify_and_deliver(
     ctx: TaskContext,
     result: AgentResult,
@@ -190,18 +131,15 @@ async def _verify_and_deliver(
     vendor: str,
 ) -> AttemptResult:
     ctx.session_id = result.session_id
-    # Subscription billing has no per-token cost; store 0, not the estimate.
-    cost_usd = Decimal("0") if ctx.billing_mode == "max" else _reported_cost(result)
+    cost_usd = spend.charged_cost(ctx, result)
     metrics = AttemptMetrics(attempt, result.num_turns, cost_usd, duration_ms)
     logger.info(
         "Agent completed: turns=%d, cost=$%s (billing=%s), duration=%dms",
         result.num_turns,
-        _reported_cost(result),
+        spend.reported_cost(result),
         ctx.billing_mode,
         duration_ms,
     )
-    if ctx.git_flow != "untracked":
-        await git_ops.ensure_committed(ctx.worktree_path, ctx.task.key, ctx.task.title)
     await store.update_run(
         run_id,
         status="verifying",
@@ -220,15 +158,32 @@ async def _verify_and_deliver(
         ),
     )
 
+    if ctx.git_flow != "untracked":
+        try:
+            await git_ops.ensure_committed(ctx.worktree_path, ctx.task.key, ctx.task.title)
+        except git_ops.CommitFailedError as exc:
+            return await commit_failed(ctx, exc, run_id=run_id, attempt=attempt)
+
+    stopped = await side_passes.run_subtasks(ctx, run_id=run_id, attempt=attempt)
+    if stopped is not None:
+        return stopped
+
     verify_failure = await _verify(ctx)
     if verify_failure is not None:
         return await verify_failed(ctx, verify_failure, run_id=run_id, attempt=attempt)
+
+    stopped = await side_passes.run_verification(ctx, run_id=run_id, attempt=attempt)
+    if stopped is not None:
+        return stopped
 
     preflight = await run_preflight(ctx, run_id=run_id)
     if preflight.verdict is not PreflightVerdict.PASSED:
         return await preflight_failed(ctx, preflight, run_id=run_id)
 
-    handover = await hand_over(ctx, summary=result.result, metrics=metrics)
+    try:
+        handover = await hand_over(ctx, summary=result.result, metrics=metrics)
+    except git_ops.DeliveryError as exc:
+        return await delivery_failed(ctx, exc, run_id=run_id)
     await store.finish_run(run_id, status="success", pr_url=handover.pr_url)
     success = Success(metrics, handover, result.result, preflight.files_changed)
     return AttemptResult(Verdict.SUCCEEDED, success=success)

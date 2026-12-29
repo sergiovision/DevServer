@@ -18,6 +18,7 @@ import pytest
 from services import injection_scan
 from services.import_sources.base import ImportDraft, sanitised_draft
 from services.injection_scan import UNTRUSTED_RULE, scan_fields, scan_text, wrap_untrusted
+from services.model_directives import PhaseModels
 from services.runner import prompt
 
 _FIXTURE_PATH = Path(__file__).resolve().parent.parent / "fixtures" / "injection_cases.json"
@@ -168,6 +169,7 @@ def _context(**overrides: Any) -> Any:
         acceptance="Tests & lint pass",
         task_type="coding",
         skip_verify=False,
+        phase_models=PhaseModels(),
     )
     values: dict[str, Any] = {
         "task": task,

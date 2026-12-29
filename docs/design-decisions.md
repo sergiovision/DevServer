@@ -29,9 +29,9 @@ Each task carries `agent_vendor`, `claude_model`, and `claude_mode` (billing mod
 
 ## 2. Auto-failover between vendors
 
-Each task can have a `backup_vendor` and `backup_model`. When the primary vendor exhausts all retries (including rate-limit backoff), the runner automatically switches:
+Each task can have a `backup_vendor` and `backup_model`. When the primary vendor exhausts its retries, or cannot serve the task at all (rate limit, quota, outage), the runner automatically switches:
 
-- Resets to the backup vendor's `AgentBackend`
+- Switches to the backup vendor's `AgentBackend`
 - Clears the session (sessions can't be resumed cross-vendor)
 - Commits any in-progress work
 - Runs a fresh retry loop with the backup vendor/model
@@ -58,10 +58,22 @@ Before any agent subprocess starts, the worker builds a regex-based symbol index
 
 Concurrent tasks hitting vendor rate limits are handled at two levels:
 
-1. **Per-subprocess 429 backoff** — a vendor 429 is retried by `retry_async` with a `Backoff((30, 60, 120), jitter=10)` policy without consuming a task-level attempt.
+1. **Per-subprocess 429 backoff** — a vendor 429 is retried by `retry_async` with a `Backoff((30, 60, 120), jitter=10)` policy without consuming a task-level attempt. With a usable backup configured, the task fails over at once instead of waiting.
 2. **Minimal retry prompts** — resumed sessions receive only the error/remediation block, not the full context again, cutting per-retry token usage by ~50%.
 
 📂 [`runner/agent_call.py`](../apps/worker/src/services/runner/agent_call.py) · [`runner/prompt.py`](../apps/worker/src/services/runner/prompt.py)
+
+### Provider failures are not work failures
+
+A retry fixes wrong code; it does not fix an empty quota. The loop used to spend attempts on both, so a short outage could fail a task whose work was fine. Now the CLI's error channel is checked first. A limit or outage never uses up an attempt: the backup takes over, or the task leaves its worker slot and waits in the queue until the provider's stated reset, for six hours at most. A rejected API key stops the run, because a silent switch to a subscription login would bill the wrong account and hide the problem. The cost is a set of patterns that must follow the vendors' wording; they are pinned by a golden set, and an unknown message is treated as failed work, as before.
+
+📂 [`provider_failure.py`](../apps/worker/src/services/provider_failure.py) · [`runner/parking.py`](../apps/worker/src/services/runner/parking.py)
+
+### One worktree per task, admission by mode
+
+One shared worktree per repo forced tasks to run one at a time and reset the previous task's files. A worktree per task removes both limits, and git itself keeps two tasks off one branch. What remains is work that really overlaps: two direct commits to the default branch, or two tasks in one local folder. Those wait for each other, by a small rule over lease modes rather than one lock for everything. The price is disk space, so finished worktrees are removed after a retention period.
+
+📂 [`repo_lock.py`](../apps/worker/src/services/repo_lock.py) · [`worktree_sweep.py`](../apps/worker/src/services/worktree_sweep.py)
 
 ## 6. Governance-grade OpenTelemetry (opt-in)
 

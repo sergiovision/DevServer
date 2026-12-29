@@ -168,7 +168,8 @@ CREATE TABLE IF NOT EXISTS task_runs (
 --   pr_preflight_pass, pr_preflight_fail, patches_generated,
 --   rate_limit_backoff, vendor_failover,
 --   reality_abstain, message_redacted, decision_recorded,
---   message_sent, message_received, webhook_triggered, context_compacted
+--   message_sent, message_received, webhook_triggered, context_compacted,
+--   token_usage, token_usage_total, api_key_rejected, waiting_for_quota
 CREATE TABLE IF NOT EXISTS task_events (
     id          BIGSERIAL PRIMARY KEY,
     task_id     INT         REFERENCES tasks(id) ON DELETE CASCADE,

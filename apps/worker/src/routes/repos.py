@@ -64,7 +64,7 @@ async def repo_diagram(repo_id: int):
         except RuntimeError:
             root = None
     else:
-        root = git_ops.get_worktree_path(repo.name)
+        root = git_ops.base_checkout_path(repo.name)
 
     if not root or not os.path.isdir(root):
         raise HTTPException(

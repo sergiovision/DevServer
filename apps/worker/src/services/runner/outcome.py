@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import traceback
 from collections import Counter
+from datetime import UTC, datetime
 
 from models.base import async_session
 from services import app_settings, memory, patch_export
@@ -48,6 +49,25 @@ async def record(ctx: TaskContext, result: AttemptResult) -> bool:
                 cum_cost=ctx.spend.cost_usd,
                 cum_wall_ms=ctx.spend.wall_ms,
             )
+        case Verdict.PARKED:
+            await _record_parked(ctx)
+        case (
+            Verdict.KEY_REJECTED
+            | Verdict.DELIVERY_FAILED
+            | Verdict.PROVIDER_FAILED
+            | Verdict.CONTEXT_OVERFLOW
+        ):
+            # Not a failure of the work: name the actual reason, not the last
+            # error the agent was asked to fix.
+            await _record_terminal(ctx, "failed")
+            ctx.log.note("failed", result.reason)
+            await notify.task_failed(
+                task_key=ctx.task.key,
+                repo_name=ctx.repo.name,
+                error_context=result.reason,
+                attempts=ctx.primary_attempts + ctx.backup_attempts,
+                cost=ctx.spend.cost_usd,
+            )
         case Verdict.RETRY | Verdict.ESCALATE:
             await _record_terminal(ctx, "failed")
             await notify.task_failed(
@@ -63,6 +83,28 @@ async def record(ctx: TaskContext, result: AttemptResult) -> bool:
 async def _record_terminal(ctx: TaskContext, status: str) -> None:
     await store.set_task_status(ctx.task.id, status)
     await store.add_daily_stat(failed=1)
+
+
+async def _record_parked(ctx: TaskContext) -> None:
+    """Every model is out of quota: back to the queue until the first reset."""
+    assert ctx.park_request is not None
+    delay = ctx.park_request.delay
+    until = datetime.now(UTC) + delay
+    await store.set_status_unless_moved_on(ctx.task.id, "queued")
+    await store.emit_event(
+        ctx.task.id,
+        None,
+        "waiting_for_quota",
+        {
+            "message": f"Out of quota; continues at {until:%Y-%m-%d %H:%M} UTC",
+            "until": until.isoformat(),
+            "wait_seconds": int(delay.total_seconds()),
+        },
+    )
+    ctx.log.note("quota", f"no model available — parked until {until.isoformat()}")
+    await notify.text(
+        f"⏳ *{ctx.task.key}* is out of quota — continues at {until:%Y-%m-%d %H:%M} UTC"
+    )
 
 
 async def _record_success(ctx: TaskContext, success: Success) -> None:

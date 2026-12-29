@@ -41,6 +41,9 @@ class Repo(Base):
     confluence_url: Mapped[str] = mapped_column(String(512), default="")
     confluence_username: Mapped[str] = mapped_column(String(256), default="")
     confluence_token: Mapped[str] = mapped_column(String(512), default="")
+    # Opt-in: agents on this repo load the host's and the repo's own MCP
+    # servers. Off = an empty server list, so their schemas are not billed.
+    inherit_mcp: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)

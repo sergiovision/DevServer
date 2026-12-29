@@ -415,7 +415,7 @@ async def _complete_via_cli(
     API-key env var is stripped via ``build_env(billing_mode='max')`` so the
     CLI falls back to its OAuth / subscription session.
     """
-    from services import agent_cli_installer
+    from services import agent_cli_installer, agent_mcp
     from services import proc as proc_util
 
     backend = agent_backends.get_backend(vendor)
@@ -424,13 +424,6 @@ async def _complete_via_cli(
     # existing not-installed message explains the fix.
     if not await agent_cli_installer.ensure_cli(backend):
         raise ValueError(backend.not_installed_message())
-    cmd = backend.build_command(
-        prompt=prompt,
-        model=model,
-        allowed_tools="",
-        session_id=None,
-        max_turns=None,
-    )
     # Claude/GLM deliver the prompt on stdin (avoids cmd.exe's command-line
     # length limit on Windows); other vendors pass it via argv.
     stdin_payload = backend.stdin_payload(prompt)
@@ -447,6 +440,18 @@ async def _complete_via_cli(
     )
 
     with tempfile.TemporaryDirectory(prefix="devserver-syscli-") as workdir:
+        # A completion needs no tools, and every tool schema (built-in or MCP)
+        # is billed with the prompt. A CLI that rejects the flags exits
+        # non-zero, which callers already treat as a failed completion.
+        cmd = backend.build_command(
+            prompt=prompt,
+            model=model,
+            allowed_tools="",
+            session_id=None,
+            max_turns=None,
+            mcp_config_path=agent_mcp.write_empty_config(workdir),
+            disallowed_tools=agent_mcp.BUILTIN_TOOLS,
+        )
         try:
             exit_code, stdout_data, stderr_data = await proc_util.run(
                 cmd,

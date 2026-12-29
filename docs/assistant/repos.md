@@ -26,6 +26,8 @@ path goes in the **Local Root Folder** field.
   empty to skip that check.
 - **Default branch**, **max retries**, **timeout**.
 - **Allowed tools** — which agent tools may be used in this repo.
+- **Load the host's MCP servers** — off by default, because every server's tool
+  list is sent with each request and costs tokens.
 - **CLAUDE.md path** — the instructions file the agent reads on arrival.
 
 ## Git flows
@@ -47,9 +49,14 @@ the patch, and puts your original branch back.
 
 Remote repos are cloned once into a bare mirror and each task gets its own git
 worktree. That is why two tasks on the same repo do not collide, and why an
-agent can never damage your checkout. After a task finishes, its worktree is
-reset and cleaned — except for local repos, where the folder is yours and
-DevServer leaves it alone.
+agent can never damage your checkout. Tasks on one remote repo run in parallel;
+only direct-commit tasks wait for each other. In a local repo, *Patch* tasks run
+alone, and *Untracked* tasks run together only if they use different vendors.
+
+After a delivery the worktree is removed. A failed or untracked task keeps its
+worktree so you can look at it or press Continue; it is cleaned up 14 days after
+the task is closed (Settings → **Keep worktrees**, 0 = forever). A local folder
+is yours and DevServer never cleans it.
 
 ## Other repo tools
 

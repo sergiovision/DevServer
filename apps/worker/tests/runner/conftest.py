@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import asyncpg
+import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -30,7 +31,7 @@ from sqlalchemy.pool import NullPool
 
 from config import settings
 from models import base
-from services import agent_backends, embeddings
+from services import agent_backends, embeddings, git_ops
 from services.agent_backends import AgentBackend, AgentResult
 from services.notify import notify
 
@@ -116,6 +117,8 @@ class FakeBackend(AgentBackend):
 
     def __init__(self, scenario_path: Path) -> None:
         self.scenario_path = scenario_path
+        #: Per spawn: the parsed MCP config, or None when none was passed.
+        self.mcp_configs: list[dict | None] = []
 
     def build_command(
         self,
@@ -128,7 +131,12 @@ class FakeBackend(AgentBackend):
         mcp_config_path: str | None = None,
         stream_json: bool = False,
         extra_args: list[str] | None = None,
+        disallowed_tools: str = "",
     ) -> list[str]:
+        if mcp_config_path:
+            self.mcp_configs.append(json.loads(Path(mcp_config_path).read_text()))
+        else:
+            self.mcp_configs.append(None)
         return [sys.executable, str(FAKE_AGENT), str(self.scenario_path), model, prompt]
 
     def parse_output(self, raw_output: str, prior_session_id: str | None) -> AgentResult:
@@ -141,6 +149,7 @@ class FakeBackend(AgentBackend):
             raw_output=raw_output,
             subtype=data["subtype"],
             errors=data["errors"],
+            **data.get("usage", {}),
         )
 
 
@@ -218,3 +227,42 @@ def git_repo(tmp_path: Path) -> Path:
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "initial")
     return repo
+
+
+@pytest.fixture
+def remote_repo(git_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A bare "hosted" repository, with the worker's checkouts under ``tmp_path``."""
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(git_repo), str(remote)], check=True)
+    monkeypatch.setattr(settings, "worktree_dir", str(tmp_path / "worktrees"))
+    return remote
+
+
+class FakePullApi:
+    """Stands in for the git host's pull-request API."""
+
+    def __init__(self) -> None:
+        self.status = 201
+        self.created: list[dict] = []
+        self.existing: list[dict] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=self.existing)
+        body = json.loads(request.content)
+        if self.status >= 400:
+            return httpx.Response(self.status, json={"message": "refused"})
+        self.created.append(body)
+        return httpx.Response(self.status, json={"html_url": f"https://git.test/{body['head']}"})
+
+
+@pytest.fixture
+def pull_api(monkeypatch: pytest.MonkeyPatch) -> FakePullApi:
+    api = FakePullApi()
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        git_ops.httpx,
+        "AsyncClient",
+        lambda **_: real_client(transport=httpx.MockTransport(api.handle)),
+    )
+    return api

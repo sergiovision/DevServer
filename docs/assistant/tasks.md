@@ -62,11 +62,11 @@ From the task detail page:
 ## Watching progress
 
 The task detail page shows a live **event timeline** (each retry, each
-classified error, each verification), the **runs** table with cost and turn
-counts, and the **Task Log** — the agent's own output, tailed live.
+classified error, each verification), the **runs** table with cost and
+tokens, and the **Task Log** — the agent's own output, tailed live.
 
 ## Priority and ordering
 
-Tasks are dispatched by priority then age. One task per repository runs at a
-time; a second task for the same repo waits for the lock rather than fighting
-over the working tree.
+Tasks are dispatched by priority then age. Tasks on one remote repository
+run in parallel, each in its own worktree. Direct-commit tasks, and tasks in a
+local folder, wait for each other where they would overlap.

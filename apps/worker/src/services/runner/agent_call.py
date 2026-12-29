@@ -13,7 +13,7 @@ import os
 from dataclasses import dataclass
 
 from config import settings
-from services import agent_cli_installer
+from services import agent_cli_installer, agent_mcp, provider_failure
 from services import proc as proc_util
 from services.agent_backends import AgentBackend, AgentResult, resolve_model
 from services.retry import Backoff, RetryNotice, retry_async
@@ -29,6 +29,12 @@ RATE_LIMIT_BACKOFF = Backoff(delays=(30, 60, 120), jitter=10)
 
 def _failed(backend_message: str, session_id: str | None) -> AgentResult:
     return AgentResult(exit_code=-1, session_id=session_id, error=backend_message)
+
+
+def _not_installed(message: str, session_id: str | None) -> AgentResult:
+    result = _failed(message, session_id)
+    result.not_installed = True
+    return result
 
 
 def worker_url() -> str:
@@ -93,6 +99,10 @@ class AgentInvocation:
     max_turns: int | None
     #: Set for task runs: exposes the agent lanes via ``DEVSERVER_TASK_KEY``.
     task_key: str | None = None
+    #: Opt-in per repo: let the CLI load the host's and the repo's MCP servers.
+    inherit_mcp: bool = False
+    #: False when the caller can switch models instead of waiting out a 429.
+    wait_out_rate_limits: bool = True
 
     async def emit(self, event_type: str, payload: dict) -> None:
         await store.emit_event(self.task_id, self.run_id, event_type, payload)
@@ -110,7 +120,7 @@ async def run_agent(call: AgentInvocation) -> AgentResult:
         message = backend.not_installed_message()
         logger.error(message)
         await call.emit("log_line", {"line": message, "stream": "stderr"})
-        return _failed(message, call.session_id)
+        return _not_installed(message, call.session_id)
 
     logger.info(
         "Running %s CLI in %s (model=%s, timeout=%dm, billing=%s)",
@@ -120,14 +130,16 @@ async def run_agent(call: AgentInvocation) -> AgentResult:
         call.timeout_minutes,
         call.billing_mode,
     )
+    retries = len(RATE_LIMIT_BACKOFF.delays) if call.wait_out_rate_limits else 0
     try:
-        exit_code, stdout, stderr = await retry_async(
-            lambda: _spawn(call),
-            attempts=len(RATE_LIMIT_BACKOFF.delays) + 1,
-            backoff=RATE_LIMIT_BACKOFF,
-            retry_on=lambda out: backend.is_rate_limit_error(out[1], out[2], out[0]),
-            on_retry=lambda notice: _announce_backoff(call, notice),
-        )
+        with agent_mcp.task_config(inherit=call.inherit_mcp) as mcp_config_path:
+            exit_code, stdout, stderr = await retry_async(
+                lambda: _spawn(call, mcp_config_path),
+                attempts=retries + 1,
+                backoff=RATE_LIMIT_BACKOFF,
+                retry_on=lambda out: _is_short_rate_limit(call, *out),
+                on_retry=lambda notice: _announce_backoff(call, notice),
+            )
     except TimeoutError:
         message = f"{backend.label} CLI timed out after {call.timeout_minutes}m"
         return _failed(message, call.session_id)
@@ -135,17 +147,28 @@ async def run_agent(call: AgentInvocation) -> AgentResult:
         # The binary vanished between the availability check and the spawn.
         message = backend.not_installed_message()
         logger.error(message)
-        return _failed(message, call.session_id)
+        return _not_installed(message, call.session_id)
 
     for line in stderr.splitlines():
         if line.strip():
             await call.emit("log_line", {"line": line, "stream": "stderr"})
     result = backend.parse_output(stdout, call.session_id)
     result.exit_code = exit_code
+    result.stderr = stderr
     return result
 
 
-async def _spawn(call: AgentInvocation) -> tuple[int, str, str]:
+def _is_short_rate_limit(call: AgentInvocation, exit_code: int, stdout: str, stderr: str) -> bool:
+    """A 429 worth waiting out here; one that names its reset time is not."""
+    if not call.backend.is_rate_limit_error(stdout, stderr, exit_code):
+        return False
+    result = call.backend.parse_output(stdout, call.session_id)
+    result.exit_code, result.stderr = exit_code, stderr
+    failure = provider_failure.detect(call.backend, result)
+    return failure is None or failure.reset_at is None
+
+
+async def _spawn(call: AgentInvocation, mcp_config_path: str | None) -> tuple[int, str, str]:
     """One subprocess run; returns ``(exit_code, stdout, stderr)``."""
     cmd = call.backend.build_command(
         prompt=call.prompt,
@@ -155,6 +178,7 @@ async def _spawn(call: AgentInvocation) -> tuple[int, str, str]:
         allowed_tools=call.allowed_tools,
         session_id=call.session_id,
         max_turns=call.max_turns,
+        mcp_config_path=mcp_config_path,
     )
     stdin_payload = call.backend.stdin_payload(call.prompt)
     # stdin=DEVNULL unless the prompt goes on stdin: an inherited TTY can

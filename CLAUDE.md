@@ -39,7 +39,7 @@ apps/worker/         FastAPI worker + PgQueuer consumer
 apps/mcp-memory/     stdio MCP server: task-control lane for an interactive CLI
 database/migrations/ 001_initial.sql, 002_external_import.sql, 003_a2a.sql,
                      004_post_completion_action.sql,
-                     005_model_renames.sql (all idempotent)
+                     005_model_renames.sql, 006_task_loop.sql (all idempotent)
 config/.env.example  env template — copy to repo-root .env
 docker/              Dockerfile, compose files, first-start bootstrap
 scripts/             lifecycle, setup, migration, backup, service scripts,
@@ -253,12 +253,45 @@ inline so the operator's repo config is never touched.
 `Verdict` (`runner/results.py`); see `docs/architecture.md` §2–§4 before
 changing control flow.
 
+Phase order inside `run_all_attempts`: budget → prompt → main agent → commit →
+subtask passes → worker verifier → verification pass → preflight → handover.
+
+- **Admission** — `services/repo_lock.py`: `repo_locks` has one row per running
+  task; `conflicts()` decides from the lease modes. `parallel` (remote repo)
+  waits only for `exclusive`; `commit` (remote, direct commit) also for another
+  `commit`; `shared_folder` (local, untracked) also for one that may use the
+  same vendor; `exclusive` (local `patch`, light tasks in a local folder) for
+  everything. A task that must wait is re-queued.
+- **Worktrees** — `{WORKTREE_DIR}/{repo}/{task_key}` per task, `{repo}/.base`
+  (detached, default branch) for the corpus and diagrams. The bare clone keeps
+  the remote's branches in `refs/remotes/origin/*`. Removed after delivery;
+  kept after a failure or with `untracked`, until the daily `worktree_sweep`
+  job (`worktree_retention_days`, default 14, 0 = keep).
+- **Provider failures** — `services/provider_failure.py` reads only
+  `AgentBackend.error_text`, never the transcript. Limits, quota, outages and a
+  missing CLI never spend an attempt: backup at once, else park until the reset
+  (`runner/parking.py`, state in the job payload, 6 h cap), else fail with
+  `rotation_exhausted`. `api.key_rejected` is terminal (event
+  `api_key_rejected`); `api.context_overflow` compacts once, then fails over.
+  New wording → a rule plus a case in `golden/provider_failure.json`.
+- **Delivery** — a failed commit is retried with a hint; a refused push or a
+  missing PR is terminal `failed` (`Verdict.DELIVERY_FAILED`).
+- **MCP** — task runs get an empty server list (`services/agent_mcp.py`) unless
+  `repos.inherit_mcp`. Antigravity has no per-run switch.
+- **Tokens** — `runner/spend.py` emits `token_usage` per agent call and
+  `token_usage_total` at the end; only CLIs that report usage in the Claude
+  format (Claude, GLM) produce them.
+- **Models per phase** — `for planning|verification model:X` and
+  `for subtask "Name" model:X` in the task text (`services/model_directives.py`,
+  `runner/side_passes.py`). Each pass is a `task_runs` row with `phase` set; a
+  query for a task's own result must filter `phase IS NULL`.
+
 Pre-run evidence (`runner/evidence.py`, each source optional, failures
 degrade):
 
 | Block | Service | Event |
 |---|---|---|
-| Repo map (symbol index, budget-truncated, `repo_map.DEFAULT_MAX_CHARS`) | `services/repo_map.py` | `repo_map_built` |
+| Repo map (symbol index, capped by setting `repo_map_max_chars`, 0 = `repo_map.DEFAULT_MAX_CHARS`) | `services/repo_map.py` | `repo_map_built` |
 | Reality signal (0–100 from repo-map hits, recent commits, open-PR collision, past outcomes) | `services/reality_gate.py` | `reality_signal` |
 | Strict abstain gate (opt-in `reality_abstain_threshold`) | `runner/evidence.py` | `reality_abstain` |
 | Memory recall (hybrid embedding + lexical, recency-decayed) | `services/memory.py`, `services/repo_kb.py` | `memory_recall` |
@@ -271,7 +304,7 @@ what used to blow vendor rate limits.
 - **Targeted retries** — `services/error_classifier.classify()` maps failures
   to an `ErrorClass(key, hint, severity)`; `hard` or a repeated class
   escalates. Event `error_classified`.
-- **429 handling** — `runner/agent_call.py` retries the same call with
+- **429 handling** — without a usable backup, `runner/agent_call.py` retries the same call with
   `services/retry.retry_async` backoff; event `rate_limit_backoff` (carries
   `vendor`).
 - **Budget circuit breaker** — `tasks.max_cost_usd` / `max_wall_seconds`
@@ -295,11 +328,11 @@ what used to blow vendor rate limits.
   (`/api/decisions`, Telegram). `services/side_effect_gate.py`,
   `services/gate_classifier.py`.
 - **Vendor failover** — `tasks.backup_vendor` / `backup_model`: after the
-  primary exhausts retries, `phases._switch_to_backup` runs a second attempt
+  primary exhausts retries or its provider fails, `failover.switch_to_backup` starts a second attempt
   loop on the backup (fresh session). Events `vendor_failover` /
   `backup_model_switch`.
-- **Context compaction** — `services/compaction.compact_task` summarises recent
-  runs with the system LLM into `tasks.compacted_context`, which then replaces
+- **Context compaction** — `services/compaction.compact_task` summarises the
+  3 most recent runs (last 8 000 characters each) with the system LLM into `tasks.compacted_context`, which then replaces
   the evidence blocks. Manual: `POST /api/tasks/[id]/compact`.
 - **Continue** — `POST /internal/tasks/{key}/continue` marks in-flight runs
   failed (keeping `session_id`), drops the repo lock, sets `is_continuation`,

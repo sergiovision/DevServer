@@ -18,6 +18,8 @@ export interface Repo {
   pre_cmd: string | null;
   claude_model: string | null;
   claude_allowed_tools: string | null;
+  /** Agents also load the MCP servers configured on the worker host. */
+  inherit_mcp: boolean;
   max_retries: number;
   timeout_minutes: number;
   gitea_token: string; // masked (lib/secret-mask.ts) in everything sent to the browser
@@ -126,6 +128,8 @@ export interface TaskRun {
   id: number;
   task_id: number;
   attempt: number;
+  /** The side pass this run was ("plan", "verification", …); null = a main attempt. */
+  phase: string | null;
   session_id: string | null;
   branch: string | null;
   pr_url: string | null;

@@ -38,7 +38,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       'name', 'gitea_url', 'gitea_owner', 'gitea_repo', 'clone_url',
       'default_branch', 'build_cmd', 'test_cmd', 'lint_cmd', 'pre_cmd',
       'claude_model', 'claude_allowed_tools', 'gitea_token', 'provider',
-      'max_retries', 'timeout_minutes', 'active',
+      'max_retries', 'timeout_minutes', 'active', 'inherit_mcp',
     ];
 
     const sets: string[] = [];
